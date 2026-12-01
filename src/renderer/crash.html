@@ -3,81 +3,386 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
-<title data-anka-i18n>Anka Web - Kurtarma</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' file:; style-src 'unsafe-inline'; img-src 'self' data: file:; font-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; media-src 'none'; worker-src 'none'; manifest-src 'none';">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0d0d12">
+<meta name="referrer" content="no-referrer">
+<title>Anka Web — Kurtarma</title>
 <style>
-:root{font-family:"Segoe UI",system-ui,sans-serif;color:#f4f4f5;background:#111116;font-synthesis:none;text-rendering:optimizeLegibility}
-*{box-sizing:border-box}
-body{min-height:100vh;margin:0;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 0,rgba(244,63,94,.2),transparent 58%),#111116}
-main{width:min(540px,100%);padding:clamp(24px,6vw,42px);border:1px solid #383842;border-radius:24px;background:rgba(27,27,34,.96);box-shadow:0 28px 80px rgba(0,0,0,.45)}
-.brand{display:flex;align-items:center;gap:14px;margin-bottom:28px}
-.brand img{width:48px;height:48px;object-fit:contain}
-.brand span{font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#b9b9c5}
-.mark{display:grid;place-items:center;width:58px;height:58px;margin-bottom:20px;border:1px solid rgba(248,113,113,.35);border-radius:18px;background:rgba(248,113,113,.1);color:#fca5a5;font-size:30px}
-h1{margin:0 0 12px;font-size:clamp(24px,5vw,32px);line-height:1.16;letter-spacing:-.03em}
-p{margin:0;color:#b2b2c0;font-size:15px;line-height:1.65}
-.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:28px}
-button{min-height:48px;padding:10px 14px;border:1px solid #41414d;border-radius:12px;background:#272731;color:#f4f4f5;font:600 14px "Segoe UI",system-ui,sans-serif;cursor:pointer;touch-action:manipulation;transition:background .15s,border-color .15s,transform .15s}
-button:hover{background:#33333f;border-color:#646477}
-button:active{transform:translateY(1px)}
-button.primary{grid-column:1/-1;border-color:#e5485d;background:linear-gradient(135deg,#e5485d,#f97355);color:#fff}
-button.primary:hover{background:linear-gradient(135deg,#d53b50,#ea6248)}
-button:focus-visible{outline:3px solid #fda4af;outline-offset:3px}
-#status{min-height:20px;margin-top:14px;color:#b2b2c0;font-size:12px;text-align:center}
-@media(max-width:480px){body{padding:14px}.actions{grid-template-columns:1fr}button.primary{grid-column:auto}}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
+:root {
+  --titlebar-h: 38px;
+  --bg-base: #0d0d12;
+  --bg-titlebar: #131318;
+  --bg-card: #17171e;
+  --border: #25252f;
+  --border-hover: #3a3a48;
+  --text: #f4f4f5;
+  --text-muted: #a1a1b0;
+  --text-dim: #6b6b78;
+  --accent: #e5485d;
+  --accent-hi: #f97355;
+  --danger: #ef4444;
+  --warning: #fbbf24;
+  --success: #34d399;
+  --info: #60a5fa;
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  font-family: var(--font);
+  color: var(--text);
+  background: var(--bg-base);
+  display: grid;
+  grid-template-rows: var(--titlebar-h) 1fr;
+  height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+}
+.titlebar {
+  height: var(--titlebar-h);
+  background: var(--bg-titlebar);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 14px;
+  -webkit-app-region: drag;
+  position: relative;
+  z-index: 10;
+}
+.titlebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.titlebar-brand img { width: 18px; height: 18px; object-fit: contain; pointer-events: none; }
+.titlebar-controls { display: flex; height: 100%; -webkit-app-region: no-drag; }
+.tb-btn {
+  width: 46px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  transition: background 0.12s, color 0.12s;
+}
+.tb-btn:hover { background: rgba(255,255,255,0.06); color: var(--text); }
+.tb-btn:focus-visible { outline: 1px solid var(--accent-hi); outline-offset: -2px; }
+.tb-btn.tb-close:hover { background: #e5485d; color: #fff; }
+.tb-btn svg { display: block; pointer-events: none; }
+.tb-max .icon-restore { display: none; }
+.tb-max.is-maximized .icon-max { display: none; }
+.tb-max.is-maximized .icon-restore { display: block; }
+.content {
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: clamp(16px, 4vh, 40px) clamp(16px, 4vw, 40px);
+  overflow: auto;
+  position: relative;
+}
+.content::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 80% 55% at 50% 0%, rgba(229,72,93,0.13), transparent 62%);
+  pointer-events: none;
+}
+.card {
+  width: min(520px, 100%);
+  padding: clamp(22px, 4vw, 38px);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 24px 60px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.02) inset;
+  position: relative;
+  display: grid;
+  gap: clamp(14px, 2.5vh, 22px);
+  contain: layout style;
+}
+.mark {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: rgba(239,68,68,0.1);
+  border: 1px solid rgba(239,68,68,0.3);
+  color: #fca5a5;
+}
+.heading {
+  margin: 0;
+  font-size: clamp(19px, 2.8vw, 25px);
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+}
+.description {
+  margin: 8px 0 0;
+  font-size: clamp(13px, 1.3vw, 14.5px);
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+.actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 2px;
+}
+.btn {
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid var(--border-hover);
+  border-radius: 11px;
+  background: #1e1e28;
+  color: var(--text);
+  font: 600 13.5px var(--font);
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, transform 0.1s, box-shadow 0.14s;
+  touch-action: manipulation;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.btn:hover:not(:disabled) { background: #26262f; border-color: #4a4a5a; }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; }
+.btn-primary {
+  grid-column: 1 / -1;
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), var(--accent-hi));
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(229,72,93,0.28);
+  min-height: 48px;
+  font-size: 14px;
+}
+.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #d53b50, #ea6248);
+  box-shadow: 0 8px 24px rgba(229,72,93,0.36);
+}
+.btn-danger {
+  border-color: rgba(239,68,68,0.35);
+  background: rgba(239,68,68,0.08);
+  color: #fca5a5;
+}
+.btn-danger:hover:not(:disabled) {
+  background: rgba(239,68,68,0.16);
+  border-color: rgba(239,68,68,0.6);
+}
+.status {
+  min-height: 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--text-dim);
+  transition: color 0.15s;
+}
+.status[data-tone="info"] { color: var(--info); }
+.status[data-tone="success"] { color: var(--success); }
+.status[data-tone="warning"] { color: var(--warning); }
+.status[data-tone="error"] { color: var(--danger); }
+dialog {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-card);
+  color: var(--text);
+  padding: 0;
+  max-width: min(420px, calc(100vw - 32px));
+  width: 100%;
+  box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+}
+dialog::backdrop { background: rgba(0,0,0,0.65); }
+.dialog-inner { padding: 24px; display: grid; gap: 14px; }
+.dialog-title { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+.dialog-desc { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--text-muted); }
+.dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+.dialog-actions .btn { min-height: 42px; }
+body[data-busy="1"] { cursor: progress; }
+@media (max-width: 480px) {
+  .actions, .dialog-actions { grid-template-columns: 1fr; }
+  .btn-primary { grid-column: auto; }
+  .card { padding: 20px; }
+}
+@media (max-height: 520px) {
+  .card { padding: 20px; gap: 12px; }
+  .mark { width: 44px; height: 44px; border-radius: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
 </style>
 </head>
 <body>
-<main>
-<div class="brand"><img src="../icons/dark-logo.png" alt=""><span>Anka Web</span></div>
-<div class="mark" aria-hidden="true">!</div>
-<h1 data-anka-i18n>Anka Web beklenmeyen bir sorunla karşılaştı</h1>
-<p data-anka-i18n>Son işlem tamamlanamamış olabilir. Günlük dosyasını açabilir veya Anka Web’i güvenli şekilde yeniden başlatabilirsiniz.</p>
-<div class="actions">
-<button id="restart" class="primary" type="button" data-anka-i18n>Uygulamayı Yeniden Başlat</button>
-<button id="open-log" type="button" data-anka-i18n>Log Dosyasını Aç</button>
-<button id="close" type="button" data-anka-i18n>Bu Pencereyi Kapat</button>
+<div class="titlebar">
+  <div class="titlebar-brand">
+    <img src="../icons/dark-logo.png" alt="" width="18" height="18">
+    <span>Anka Web</span>
+  </div>
+  <div class="titlebar-controls">
+    <button class="tb-btn" type="button" data-action="minimize" aria-label="Küçült" title="Küçült">
+      <svg viewBox="0 0 12 12" width="11" height="11"><rect x="2" y="5.5" width="8" height="1" fill="currentColor"/></svg>
+    </button>
+    <button class="tb-btn tb-max" type="button" data-action="maximize" aria-label="Büyüt" title="Büyüt">
+      <svg class="icon-max" viewBox="0 0 12 12" width="11" height="11"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+      <svg class="icon-restore" viewBox="0 0 12 12" width="11" height="11"><rect x="3.5" y="4.5" width="5" height="5" fill="none" stroke="currentColor" stroke-width="1"/><path d="M4.5 4.5v-2.5h5v5h-2.5" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+    </button>
+    <button class="tb-btn tb-close" type="button" data-action="close" aria-label="Kapat" title="Kapat">
+      <svg viewBox="0 0 12 12" width="11" height="11"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+    </button>
+  </div>
 </div>
-<div id="status" role="status" aria-live="polite" data-anka-i18n></div>
+<main class="content">
+  <section class="card">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+        <path d="M12 7.5v5.5"/>
+        <circle cx="12" cy="16.6" r="0.9" fill="currentColor" stroke="none"/>
+      </svg>
+    </div>
+    <div>
+      <h1 class="heading">Anka Web beklenmeyen bir sorunla karşılaştı</h1>
+      <p class="description">Son işlem tamamlanamamış olabilir. Uygulamayı yeniden başlatabilir veya tanılama için günlük dosyasını açabilirsiniz.</p>
+    </div>
+    <div class="actions">
+      <button id="restart" class="btn btn-primary" type="button" autofocus>Uygulamayı Yeniden Başlat</button>
+      <button id="open-log" class="btn" type="button">Log Dosyasını Aç</button>
+      <button id="reset-data" class="btn btn-danger" type="button">Verileri Temizle</button>
+      <button id="close" class="btn" type="button">Pencereyi Kapat</button>
+    </div>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+  </section>
 </main>
+<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-desc">
+  <div class="dialog-inner">
+    <h2 id="confirm-title" class="dialog-title">Verileri temizlemek istediğinize emin misiniz?</h2>
+    <p id="confirm-desc" class="dialog-desc">Tüm ayarlar, oturum bilgileri ve önbellek kalıcı olarak silinecek. İşlem sonrası uygulama yeniden başlatılacak ve bu adım geri alınamaz.</p>
+    <div class="dialog-actions">
+      <button id="confirm-cancel" class="btn" type="button">İptal</button>
+      <button id="confirm-ok" class="btn btn-danger" type="button">Onayla ve Temizle</button>
+    </div>
+  </div>
+</dialog>
 <script>
-const { ipcRenderer } = require('electron');
-const status = document.getElementById('status');
-document.getElementById('open-log').addEventListener('click', async () => {
-    status.textContent = 'Log dosyası açılıyor…';
+(() => {
+  'use strict';
+  const { ipcRenderer } = require('electron');
+  const ALLOWED = ['anka:crash-open-log','anka:crash-restart','anka:clear-temp-data-and-restart','window-minimize','window-maximize','window-close','is-window-maximized'];
+  const safeInvoke = (ch, ...args) => {
+    if (typeof ch !== 'string' || !ALLOWED.includes(ch)) return Promise.reject(new Error('channel-not-allowed'));
+    return ipcRenderer.invoke(ch, ...args);
+  };
+  const $ = (id) => document.getElementById(id);
+  const els = {
+    status: $('status'), restart: $('restart'), openLog: $('open-log'),
+    reset: $('reset-data'), close: $('close'),
+    confirmDialog: $('confirm-dialog'), confirmCancel: $('confirm-cancel'), confirmOk: $('confirm-ok')
+  };
+  const maxBtn = document.querySelector('.tb-max');
+  let busy = false;
+  const setStatus = (text, tone) => {
+    if (!els.status) return;
+    els.status.textContent = typeof text === 'string' ? text : '';
+    els.status.dataset.tone = tone || 'neutral';
+  };
+  const setBusy = (state) => {
+    busy = state === true;
+    document.body.dataset.busy = busy ? '1' : '0';
+    document.body.setAttribute('aria-busy', busy ? 'true' : 'false');
+    [els.restart, els.openLog, els.reset, els.close].forEach((b) => { if (b) b.disabled = busy; });
+  };
+  const updateMaxIcon = async () => {
+    if (!maxBtn) return;
     try {
-        const result = await ipcRenderer.invoke('anka:crash-open-log');
-        status.textContent = result && result.ok ? '' : 'Log dosyası açılamadı.';
-    } catch {
-        status.textContent = 'Log dosyası açılamadı.';
+      const maxed = await safeInvoke('is-window-maximized');
+      maxBtn.classList.toggle('is-maximized', maxed === true);
+    } catch (e) {}
+  };
+  const handleWindowControl = async (action) => {
+    try {
+      if (action === 'minimize') await safeInvoke('window-minimize');
+      else if (action === 'maximize') { await safeInvoke('window-maximize'); setTimeout(updateMaxIcon, 60); }
+      else if (action === 'close') await safeInvoke('window-close');
+    } catch (e) { console.error(e); }
+  };
+  const doRestart = async () => {
+    if (busy) return;
+    setBusy(true);
+    setStatus('Anka Web yeniden başlatılıyor…', 'info');
+    try {
+      const r = await safeInvoke('anka:crash-restart');
+      if (r && r.ok === false) { setStatus('Uygulama yeniden başlatılamadı.', 'error'); setBusy(false); }
+    } catch (e) { console.error(e); setStatus('Uygulama yeniden başlatılamadı.', 'error'); setBusy(false); }
+  };
+  const doOpenLog = async () => {
+    if (busy) return;
+    setBusy(true);
+    setStatus('Log dosyası açılıyor…', 'info');
+    try {
+      const r = await safeInvoke('anka:crash-open-log');
+      if (r && r.ok) setStatus('Log dosyası açıldı.', 'success');
+      else setStatus('Log dosyası açılamadı.', 'error');
+    } catch (e) { console.error(e); setStatus('Log dosyası açılamadı.', 'error'); }
+    finally { setBusy(false); }
+  };
+  const doReset = async () => {
+    if (busy) return;
+    setBusy(true);
+    setStatus('Veriler temizleniyor, lütfen bekleyin…', 'info');
+    try {
+      const r = await safeInvoke('anka:clear-temp-data-and-restart');
+      if (r && r.ok === false) { setStatus(typeof r.error === 'string' ? r.error : 'Veriler temizlenemedi.', 'error'); setBusy(false); }
+    } catch (e) { console.error(e); setStatus('Veriler temizlenemedi.', 'error'); setBusy(false); }
+  };
+  const doClose = () => { if (!busy) try { window.close(); } catch (e) {} };
+  const promptReset = () => {
+    if (busy) return;
+    if (!els.confirmDialog || typeof els.confirmDialog.showModal !== 'function') {
+      if (window.confirm('Tüm ayarlar, oturum bilgileri ve önbellek silinecek. Devam edilsin mi?')) doReset();
+      return;
     }
-});
-document.getElementById('restart').addEventListener('click', () => {
-    status.textContent = 'Anka Web yeniden başlatılıyor…';
-    ipcRenderer.invoke('anka:crash-restart').catch(() => {
-        status.textContent = 'Uygulama yeniden başlatılamadı.';
+    if (els.confirmDialog.open) { els.confirmDialog.close('cancel'); return; }
+    els.confirmDialog.showModal();
+  };
+  const wire = () => {
+    if (els.restart) els.restart.addEventListener('click', doRestart);
+    if (els.openLog) els.openLog.addEventListener('click', doOpenLog);
+    if (els.reset) els.reset.addEventListener('click', promptReset);
+    if (els.close) els.close.addEventListener('click', doClose);
+    if (els.confirmCancel) els.confirmCancel.addEventListener('click', () => { if (els.confirmDialog) els.confirmDialog.close('cancel'); });
+    if (els.confirmOk) els.confirmOk.addEventListener('click', () => { if (els.confirmDialog) els.confirmDialog.close('confirm'); doReset(); });
+    document.querySelectorAll('.tb-btn[data-action]').forEach((btn) => {
+      btn.addEventListener('click', () => handleWindowControl(btn.dataset.action));
     });
-});
-document.getElementById('close').addEventListener('click', () => window.close());
-</script>
-<script src="../core/scripts/translations.js"></script>
-<script>
-(async () => {
-    try {
-        const [state, cache] = await Promise.all([
-            ipcRenderer.invoke('load-app-state'),
-            ipcRenderer.invoke('i18n-load-cache')
-        ]);
-        const lang = state && state.settings && state.settings.language;
-        if (lang) localStorage.setItem('set_language', lang);
-        if (window.AnkaI18n) {
-            if (cache) window.AnkaI18n.hydrateCacheFromMain(cache);
-            window.AnkaI18n.setLang(lang || 'tr');
-        }
-    } catch (error) {
-        console.error('Kurtarma penceresi dili yüklenemedi:', error);
-    }
+    document.addEventListener('keydown', (e) => {
+      if (busy) return;
+      if (els.confirmDialog && els.confirmDialog.open) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (e.key === 'r' || e.key === 'R') { e.preventDefault(); doRestart(); }
+      else if (e.key === 'l' || e.key === 'L') { e.preventDefault(); doOpenLog(); }
+      else if (e.key === 'Escape') { e.preventDefault(); doClose(); }
+    });
+    document.addEventListener('contextmenu', (e) => e.preventDefault());
+    document.addEventListener('dragover', (e) => e.preventDefault());
+    document.addEventListener('drop', (e) => e.preventDefault());
+    updateMaxIcon();
+  };
+  wire();
+  if (els.restart && typeof els.restart.focus === 'function') {
+    try { els.restart.focus(); } catch (e) {}
+  }
 })();
 </script>
 </body>
