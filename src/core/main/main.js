@@ -228,22 +228,23 @@ function showCrashWindow(error) {
         crashWindow.focus();
         return;
     }
-    crashWindow = new BrowserWindow({
-        width: 580,
-        height: 560,
-        minWidth: 360,
-        minHeight: 460,
-        resizable: true,
-        show: false,
-        title: 'Anka Web - Kurtarma',
-        icon: path.join(app.getAppPath(), 'src', 'icons', 'dark-logo.png'),
-        backgroundColor: '#111116',
-        webPreferences: {
-            nodeIntegration: true,
-            contextIsolation: false,
-            sandbox: false
-        }
-    });
+crashWindow = new BrowserWindow({
+    width: 580,
+    height: 560,
+    minWidth: 360,
+    minHeight: 460,
+    resizable: true,
+    show: false,
+    frame: false,
+    title: 'Anka Web - Kurtarma',
+    icon: path.join(app.getAppPath(), 'src', 'icons', 'dark-logo.png'),
+    backgroundColor: '#0d0d12',
+    webPreferences: {
+        nodeIntegration: true,
+        contextIsolation: false,
+        sandbox: false
+    }
+});
     const current = crashWindow;
     const contents = current.webContents;
     crashWindows.add(contents);
