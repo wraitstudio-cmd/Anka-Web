@@ -2,6 +2,7 @@
 Name=Anka Web
 Comment=Anka Web Kurulum Yardımcısı
 Exec=/usr/bin/anka-web
+StartupWMClass=anka-web
 Icon=anka-web
 Terminal=false
 Type=Application

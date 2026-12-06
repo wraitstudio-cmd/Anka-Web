@@ -5,7 +5,6 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { pathToFileURL } = require('url');
 
 let CURRENT_VERSION = '0.0.0';
 try {
@@ -33,13 +32,13 @@ const MAX_MARKER_BYTES = 4096;
 const MAX_DOWNLOAD_BYTES = 800 * 1024 * 1024;
 const PROGRESS_MS = 90;
 const MARKER_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
-const NOTES_MAX = 600;
 const HANDOFF_PAUSE_MS = 500;
 const CLAIM_WAIT = 25000;
 const CLAIM_POLL = 50;
-const SPLASH_DELAY_MS = 350;
 const FIRST_RUN_FILE = 'anka-first-run.json';
-const SPLASH_FILE = 'anka-splash.html';
+const FIRST_RUN_ACCEPTED_FILE = 'anka-first-run-accepted.json';
+const FIRST_RUN_UPDATE_FILE = 'anka-first-run-update.json';
+const UPDATE_SESSION_FILE = 'anka-update-session.json';
 const MARKER_FILE = 'anka-last-update.json';
 const SETTINGS_FILE = 'app-settings.json';
 const UPDATER_DIR = 'updater';
@@ -49,7 +48,7 @@ const WIN_SCRIPT_FILE = 'anka-updater.ps1';
 const WIN_VBS_FILE = 'launch.vbs';
 const LINUX_JOB_FILE = 'job.env';
 const LINUX_SCRIPT_FILE = 'anka-updater.sh';
-const ACTIONS = new Set(['later', 'close', 'install', 'retry', 'update', 'skip']);
+const SPLASH_ACTIONS = new Set(['continue', 'finish', 'later', 'retry']);
 const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 const FILE_RE = /^[A-Za-z0-9._+()@ -]{1,200}$/;
 const TAG_RE = /^[A-Za-z0-9._-]{1,100}$/;
@@ -70,6 +69,10 @@ let logFallbackConsole = false;
 let targetWin = null;
 let activeSplash = null;
 let notifiedVersion = '';
+let deferredVersion = '';
+let deferAutoUpdateThisSession = false;
+let firstLaunchWindowReady = false;
+let firstLaunchWindowReadyResolver = null;
 
 function testWritable(dir) {
     try {
@@ -883,16 +886,6 @@ function parseManifest(text) {
     return out;
 }
 
-function cleanNotes(value) {
-    return String(value || '')
-        .replace(/\r/g, '')
-        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
-        .replace(/^#{1,6}\s*/gm, '')
-        .replace(/[*`_]/g, '')
-        .trim()
-        .slice(0, NOTES_MAX);
-}
-
 function manifestAllow(url) {
     return url.hostname === 'raw.githubusercontent.com' && url.pathname === MANIFEST_PATH;
 }
@@ -1187,12 +1180,12 @@ async function fetchRelease(version, signal) {
                 const match = DIGEST_RE.exec(String(item.digest || ''));
                 assets.push({ name: item.name, url: item.browser_download_url, hash: match ? match[1].toLowerCase() : '' });
             });
-            return { assets: assets, notes: cleanNotes(release.body) };
+            return { assets: assets };
         } catch (err) {
             if (err && (err.status === 403 || err.status === 429)) break;
         }
     }
-    return { assets: [], notes: '' };
+    return { assets: [] };
 }
 
 async function fetchManifest(timeoutMs) {
@@ -1287,7 +1280,72 @@ function launchDetached(command, args, cwd, extraEnv) {
     });
 }
 
-function quitSoon() {
+async function saveUpdateSession() {
+    let snapshot = null;
+    for (const target of BrowserWindow.getAllWindows()) {
+        if (!target || target.isDestroyed() || target.webContents.isDestroyed()) continue;
+        let timer;
+        try {
+            snapshot = await Promise.race([
+                target.webContents.executeJavaScript(
+                    'typeof window.ankaGetUpdateSessionSnapshot === "function" ? window.ankaGetUpdateSessionSnapshot() : null'
+                ),
+                new Promise((resolve) => {
+                    timer = setTimeout(() => resolve(null), 2000);
+                })
+            ]);
+        } catch (err) {
+            logWarn('saveUpdateSession', err);
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+        if (snapshot && Array.isArray(snapshot.tabs) && snapshot.tabs.length) break;
+        snapshot = null;
+    }
+
+    const file = path.join(app.getPath('userData'), UPDATE_SESSION_FILE);
+    if (!snapshot) {
+        try { fs.rmSync(file, { force: true }); } catch (err) { logWarn('removeUpdateSession', err); }
+        return;
+    }
+
+    const tabs = snapshot.tabs.slice(0, 30).map((tab) => {
+        if (!tab || typeof tab.url !== 'string' || tab.url.length > 8192) return null;
+        try {
+            const url = new URL(tab.url);
+            if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+            url.username = '';
+            url.password = '';
+            return { url: url.href, group: typeof tab.group === 'string' ? tab.group.slice(0, 32) : '' };
+        } catch (err) {
+            return null;
+        }
+    }).filter(Boolean);
+    if (!tabs.length) {
+        try { fs.rmSync(file, { force: true }); } catch (err) { logWarn('removeUpdateSession', err); }
+        return;
+    }
+
+    const record = {
+        profileId: typeof snapshot.profileId === 'string' ? snapshot.profileId : 'default',
+        tabs: tabs,
+        active: Math.max(0, Math.min(Number.isInteger(snapshot.active) ? snapshot.active : 0, tabs.length - 1)),
+        time: Date.now()
+    };
+    const temporary = file + '.' + process.pid + '.tmp';
+    try {
+        fs.mkdirSync(app.getPath('userData'), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(temporary, JSON.stringify(record), { encoding: 'utf8', mode: 0o600 });
+        fs.renameSync(temporary, file);
+    } catch (err) {
+        try { fs.rmSync(temporary, { force: true }); } catch (cleanupErr) {}
+        logError('saveUpdateSession', err);
+    }
+}
+
+async function quitSoon() {
+    try { await saveUpdateSession(); }
+    catch (err) { logError('saveUpdateSession before restart', err); }
     try {
         BrowserWindow.getAllWindows().forEach((win) => {
             if (win && !win.isDestroyed()) win.destroy();
@@ -1604,11 +1662,11 @@ async function installUpdate(options) {
     if (!VERSION_RE.test(version)) throw new Error('Manifestteki sürüm geçersiz');
     const kinds = platformKinds();
     if (!kinds) throw new Error('Bu platformda otomatik güncelleme desteklenmiyor');
-    const ctl = new AbortController();
+    const signal = opts.signal || new AbortController().signal;
     emit({ phase: 'prepare', percent: -1, version: version });
     let targets = collectTargets(manifest, [], kinds);
     if (!targets.length || !targets[0].hash) {
-        const release = await fetchRelease(version, ctl.signal);
+        const release = await fetchRelease(version, signal);
         const merged = collectTargets(manifest, release.assets, kinds);
         if (merged.length) targets = merged;
     }
@@ -1622,7 +1680,7 @@ async function installUpdate(options) {
             allow: downloadAllow,
             timeout: REQUEST_TIMEOUT,
             redirects: true,
-            signal: ctl.signal
+            signal: signal
         }, 0);
         const total = parseInt(res.headers['content-length'], 10) || 0;
         const result = await saveStream(res, file, total, (info) => {
@@ -1632,6 +1690,7 @@ async function installUpdate(options) {
         logInfo('download complete', version, target.kind, result.received, result.hash);
         emit({ phase: 'install', percent: 100, version: version });
         writeMarker(installed, version);
+        if (typeof opts.beforeLaunch === 'function') opts.beforeLaunch();
         await launchBackgroundUpdate(target, version, file);
     } catch (err) {
         removeMarker();
@@ -1642,157 +1701,105 @@ async function installUpdate(options) {
     return true;
 }
 
-function buildSplashHtml(logoUrl) {
-    const mark = logoUrl ? '<img src="' + logoUrl + '" alt="" draggable="false" onerror="this.remove()">' : 'A';
-    return `<!DOCTYPE html>
-<html lang="tr">
-<head>
-<meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<meta name="color-scheme" content="dark light">
-<title>Anka Web</title>
-<style>
-:root{--bg:#121214;--panel:#18181b;--border:#27272a;--text:#f4f4f5;--muted:#a1a1aa;--track:#27272a;--accent:#ff4757;--accent-2:#ff7a45}
-@media (prefers-color-scheme:light){:root{--bg:#f4f4f5;--panel:#ffffff;--border:#e4e4e7;--text:#18181b;--muted:#71717a;--track:#e4e4e7}}
-*{margin:0;padding:0;box-sizing:border-box}
-html,body{height:100%;overflow:hidden;user-select:none;-webkit-user-select:none;cursor:default}
-body{display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--text);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans","Helvetica Neue",Arial,sans-serif;-webkit-app-region:drag}
-.glow{position:fixed;top:0;right:0;bottom:0;left:0;background:radial-gradient(circle at 50% 30%,rgba(255,71,87,.16),transparent 55%);pointer-events:none}
-.card{position:relative;width:calc(100% - 24px);height:calc(100% - 24px);display:flex;flex-direction:column;justify-content:space-between;padding:30px 32px 26px;background:var(--panel);border:1px solid var(--border);border-radius:20px;overflow:hidden;animation:in .45s cubic-bezier(.16,1,.3,1) both}
-.card::before{content:"";position:absolute;left:0;top:0;right:0;height:2px;background:linear-gradient(90deg,var(--accent),var(--accent-2),var(--accent));background-size:200% 100%;animation:flow 1.6s linear infinite}
-.brand{display:flex;flex-direction:column;align-items:center;gap:14px;margin-top:10px}
-.mark{position:relative;display:grid;place-items:center;width:72px;height:72px;border-radius:20px;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;font-size:30px;font-weight:700}
-.mark img{width:46px;height:46px;object-fit:contain;position:relative;z-index:1}
-.mark::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;border-radius:20px;border:2px solid var(--accent);opacity:0;animation:ring 2s ease-out infinite}
-.name{font-size:18px;font-weight:700;letter-spacing:-.01em}
-.bottom{display:flex;flex-direction:column;gap:10px}
-.status{display:flex;align-items:center;justify-content:center;gap:9px;font-size:13px;font-weight:600}
-.spin{flex:0 0 13px;width:13px;height:13px;border:2px solid var(--track);border-top-color:var(--accent);border-radius:50%;animation:spin .7s linear infinite}
-.track{height:5px;border-radius:3px;background:var(--track);overflow:hidden}
-.bar{height:100%;width:100%;border-radius:3px;background:linear-gradient(90deg,var(--accent),var(--accent-2));transform-origin:left;transform:scaleX(0);transition:transform .2s ease-out;will-change:transform}
-.bar.indeterminate{width:38%;transform:none;transition:none;animation:slide 1.1s ease-in-out infinite}
-.detail{min-height:17px;text-align:center;color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@keyframes in{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
-@keyframes flow{to{background-position:-200% 0}}
-@keyframes ring{0%{transform:scale(1);opacity:.55}100%{transform:scale(1.4);opacity:0}}
-@keyframes spin{to{transform:rotate(360deg)}}
-@keyframes slide{0%{margin-left:-38%}100%{margin-left:100%}}
-@media (prefers-reduced-motion:reduce){*{animation-duration:.001ms!important;animation-iteration-count:1!important}}
-</style>
-</head>
-<body>
-<div class="glow"></div>
-<div class="card">
-<div class="brand">
-<div class="mark">${mark}</div>
-<div class="name">Anka Web</div>
-</div>
-<div class="bottom">
-<div class="status"><span class="spin"></span><span>Uygulama En Son Sürüme Güncelleniyor...</span></div>
-<div class="track"><div class="bar indeterminate" id="bar"></div></div>
-<div class="detail" id="detail">Güncellemeler denetleniyor</div>
-</div>
-</div>
-<script>
-(function () {
-    var bar = document.getElementById("bar");
-    var detail = document.getElementById("detail");
-    function size(b) {
-        if (!b || b < 0) return "0 MB";
-        var m = b / 1048576;
-        return m >= 1024 ? (m / 1024).toFixed(2) + " GB" : m.toFixed(1) + " MB";
-    }
-    window.__p = function (d) {
-        if (!d) return;
-        var pct = typeof d.percent === "number" ? d.percent : -1;
-        if (pct < 0) {
-            bar.className = "bar indeterminate";
-        } else {
-            bar.className = "bar";
-            bar.style.transform = "scaleX(" + Math.min(1, pct / 100) + ")";
-        }
-        var ver = d.version ? "Sürüm " + d.version : "";
-        if (d.phase === "download") {
-            detail.textContent = (ver ? ver + " · " : "") + (pct >= 0 ? "%" + pct + " · " : "") + size(d.received) + (d.total > 0 ? " / " + size(d.total) : "") + (d.speed > 0 ? " · " + size(d.speed) + "/sn" : "");
-        } else if (d.phase === "install") {
-            detail.textContent = "Sessiz kurulum başlatılıyor";
-        } else if (d.phase === "restart") {
-            detail.textContent = "Uygulama yeniden başlatılıyor";
-        } else {
-            detail.textContent = ver ? ver + " hazırlanıyor" : "Güncellemeler denetleniyor";
-        }
-    };
-})();
-</script>
-</body>
-</html>`;
-}
-
-function createSplash() {
+function createSplash(options) {
+    const config = options || {};
     let win = null;
     let ready = false;
     let latest = null;
+    let actionHandler = null;
+    let actionListener = null;
     function push() {
-        if (!win || !ready || !latest || win.isDestroyed()) return;
-        win.webContents.executeJavaScript('window.__p&&window.__p(' + JSON.stringify(latest) + ')').catch(() => {});
+        if (!win || !ready || !latest || win.isDestroyed() || win.webContents.isDestroyed()) return;
+        win.webContents.send('splash:progress', latest);
     }
     return {
         open() {
-            if (win) return;
-            try {
-                const logo = path.join(app.getAppPath(), 'src', 'icons', 'dark-logo.png');
-                const hasLogo = fs.existsSync(logo);
-                const dir = app.getPath('userData');
-                const file = path.join(dir, SPLASH_FILE);
-                fs.mkdirSync(dir, { recursive: true });
-                writeIfChanged(file, buildSplashHtml(hasLogo ? pathToFileURL(logo).href : ''), 0o600);
-                const options = {
-                    width: 460,
-                    height: 320,
-                    frame: false,
-                    resizable: false,
-                    maximizable: false,
-                    minimizable: false,
-                    fullscreenable: false,
-                    show: false,
-                    center: true,
-                    alwaysOnTop: true,
-                    backgroundColor: '#121214',
-                    webPreferences: {
-                        nodeIntegration: false,
-                        contextIsolation: true,
-                        sandbox: true,
-                        devTools: false,
-                        spellcheck: false
-                    }
-                };
-                if (hasLogo) options.icon = logo;
-                win = new BrowserWindow(options);
-                win.removeMenu();
-                win.once('ready-to-show', () => {
-                    if (win && !win.isDestroyed()) win.show();
-                });
-                win.webContents.on('did-finish-load', () => {
-                    ready = true;
-                    push();
-                });
-                win.on('closed', () => {
+            if (win) return Promise.resolve();
+            const file = path.join(app.getAppPath(), 'src', 'renderer', 'splash.html');
+            const iconName = process.platform === 'win32' ? 'logo.ico' : 'main-logo.png';
+            const logo = path.join(app.getAppPath(), 'src', 'icons', iconName);
+            const target = new BrowserWindow({
+                width: 520,
+                height: 430,
+                minWidth: 420,
+                minHeight: 380,
+                maxWidth: 620,
+                maxHeight: 520,
+                frame: false,
+                transparent: true,
+                backgroundColor: '#00000000',
+                resizable: false,
+                maximizable: false,
+                minimizable: false,
+                closable: false,
+                fullscreenable: false,
+                show: false,
+                center: true,
+                alwaysOnTop: true,
+                skipTaskbar: true,
+                webPreferences: {
+                    preload: path.join(__dirname, 'splash-preload.js'),
+                    nodeIntegration: false,
+                    contextIsolation: true,
+                    sandbox: true,
+                    webSecurity: true,
+                    devTools: false,
+                    spellcheck: false
+                },
+                icon: fs.existsSync(logo) ? logo : undefined
+            });
+            win = target;
+            actionListener = (event, action) => {
+                if (!win || event.sender !== target.webContents || !SPLASH_ACTIONS.has(action)) return;
+                if (actionHandler) actionHandler(action);
+            };
+            ipcMain.on('splash:action', actionListener);
+            target.removeMenu();
+            target.once('ready-to-show', () => {
+                if (win === target && !target.isDestroyed()) target.show();
+            });
+            target.webContents.on('did-finish-load', () => {
+                if (win !== target || target.isDestroyed() || target.webContents.isDestroyed()) return;
+                ready = true;
+                push();
+            });
+            target.on('closed', () => {
+                if (actionListener) ipcMain.removeListener('splash:action', actionListener);
+                if (win === target) {
                     win = null;
                     ready = false;
-                });
-                win.loadFile(file).catch(() => {});
-            } catch (err) {
-                win = null;
-            }
+                    actionHandler = null;
+                    actionListener = null;
+                }
+            });
+            return target.loadFile(file, {
+                query: {
+                    consent: config.requireConsent ? '1' : '0',
+                    defer: config.allowDefer ? '1' : '0',
+                    version: CURRENT_VERSION
+                }
+            }).catch((err) => {
+                if (win === target && !target.isDestroyed()) target.destroy();
+                throw err;
+            });
         },
         update(data) {
             latest = Object.assign({}, latest, data);
             push();
         },
+        onAction(handler) {
+            actionHandler = typeof handler === 'function' ? handler : null;
+            return () => {
+                if (actionHandler === handler) actionHandler = null;
+            };
+        },
         close() {
             const target = win;
+            if (actionListener) ipcMain.removeListener('splash:action', actionListener);
             win = null;
             ready = false;
+            actionHandler = null;
+            actionListener = null;
             if (target && !target.isDestroyed()) target.destroy();
         },
         isOpen() {
@@ -1805,29 +1812,119 @@ function isSplashOpen() {
     return !!(activeSplash && activeSplash.isOpen());
 }
 
+function getInstalledBuildToken() {
+    const buildInfo = path.join(
+        path.dirname(app.getPath('exe')),
+        'versions',
+        CURRENT_VERSION,
+        'build-info.txt'
+    );
+    try {
+        return String(Math.trunc(fs.statSync(buildInfo).mtimeMs));
+    } catch (err) {
+        if (err.code === 'ENOENT') return '';
+        logWarn('getInstalledBuildToken', err);
+        return null;
+    }
+}
+
 function shouldRunFirstLaunch() {
     if (!app.isPackaged && process.env.ANKA_FORCE_FIRST_RUN !== '1') return false;
     try {
-        return !fs.existsSync(path.join(app.getPath('userData'), FIRST_RUN_FILE));
+        const record = readFirstRunRecord(FIRST_RUN_FILE);
+        if (!record || String(record.version || '') !== CURRENT_VERSION) return true;
+        const installToken = getInstalledBuildToken();
+        if (installToken === null) return true;
+        return !!installToken && String(record.installToken || '') !== installToken;
     } catch (err) {
-        return false;
+        if (err.code !== 'ENOENT') logWarn('shouldRunFirstLaunch', err);
+        return true;
+    }
+}
+
+function firstRunFile(name) {
+    return path.join(app.getPath('userData'), name);
+}
+
+function readFirstRunRecord(name) {
+    try {
+        return JSON.parse(fs.readFileSync(firstRunFile(name), 'utf8'));
+    } catch (err) {
+        return null;
+    }
+}
+
+function writeFirstRunRecord(name, value) {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.writeFileSync(firstRunFile(name), JSON.stringify(value), { encoding: 'utf8', mode: 0o600 });
+}
+
+function removeFirstRunRecord(name) {
+    try {
+        fs.rmSync(firstRunFile(name), { force: true });
+    } catch (err) {
+        logWarn('removeFirstRunRecord', err);
     }
 }
 
 function markFirstLaunchDone() {
     try {
-        fs.mkdirSync(app.getPath('userData'), { recursive: true });
-        fs.writeFileSync(path.join(app.getPath('userData'), FIRST_RUN_FILE), JSON.stringify({ version: CURRENT_VERSION, at: Date.now() }), 'utf8');
-    } catch (err) {}
+        const installToken = getInstalledBuildToken() || '';
+        writeFirstRunRecord(FIRST_RUN_FILE, { version: CURRENT_VERSION, installToken: installToken, at: Date.now() });
+        return true;
+    } catch (err) {
+        logError('markFirstLaunchDone', err);
+        return false;
+    }
+}
+
+function waitForSplashAction(splash, actions) {
+    const accepted = new Set(actions);
+    return new Promise((resolve) => {
+        let remove = () => {};
+        remove = splash.onAction((action) => {
+            if (!accepted.has(action)) return;
+            remove();
+            resolve(action);
+        });
+    });
+}
+
+function waitForFirstLaunchWindowReady() {
+    if (firstLaunchWindowReady) return Promise.resolve();
+    return new Promise((resolve) => {
+        firstLaunchWindowReadyResolver = resolve;
+    });
+}
+
+function markFirstLaunchWindowReady() {
+    firstLaunchWindowReady = true;
+    if (firstLaunchWindowReadyResolver) {
+        firstLaunchWindowReadyResolver();
+        firstLaunchWindowReadyResolver = null;
+    }
+}
+
+async function completeFirstLaunch(splash, title, detail) {
+    const finished = waitForSplashAction(splash, ['finish']);
+    splash.update({ phase: 'complete', percent: 100, title: title, detail: detail });
+    await finished;
+    await waitForFirstLaunchWindowReady();
+    markFirstLaunchDone();
+    removeFirstRunRecord(FIRST_RUN_ACCEPTED_FILE);
+    removeFirstRunRecord(FIRST_RUN_UPDATE_FILE);
+    try { splash.close(); } catch (err) { logWarn('first-launch splash close', err); }
+    if (activeSplash === splash) activeSplash = null;
+    return { proceed: true, release() {} };
 }
 
 async function runSilentUpdate(manifest, version, originWindow) {
     if (isSplashOpen()) return false;
-    const splash = createSplash();
+    const splash = createSplash({ allowDefer: false, requireConsent: false });
     activeSplash = splash;
-    splash.update({ phase: 'prepare', percent: -1, version: version });
-    splash.open();
     try {
+        splash.update({ phase: 'prepare', percent: -1, version: version, status: 'Güncelleme hazırlanıyor' });
+        await splash.open();
         let lastPush = 0;
         await installUpdate({
             currentVersion: CURRENT_VERSION,
@@ -1856,49 +1953,138 @@ async function runSilentUpdate(manifest, version, originWindow) {
 async function runFirstLaunch() {
     const none = { proceed: true, release() {} };
     if (!shouldRunFirstLaunch()) return none;
-    const splash = createSplash();
-    activeSplash = splash;
-    const showTimer = setTimeout(() => {
-        splash.update({ phase: 'check', percent: -1 });
-        splash.open();
-    }, SPLASH_DELAY_MS);
-    let manifest = null;
-    try {
-        manifest = await fetchManifest(QUICK_TIMEOUT_MS);
-    } catch (err) {
-        manifest = null;
+    const pendingUpdate = readFirstRunRecord(FIRST_RUN_UPDATE_FILE);
+    const accepted = !!readFirstRunRecord(FIRST_RUN_ACCEPTED_FILE);
+    if (pendingUpdate && VERSION_RE.test(String(pendingUpdate.version || '')) &&
+        compareVersions(CURRENT_VERSION, pendingUpdate.version) >= 0) {
+        const splash = createSplash({ allowDefer: false, requireConsent: false });
+        activeSplash = splash;
+        const finished = waitForSplashAction(splash, ['finish']);
+        await splash.open();
+        splash.update({
+            phase: 'complete',
+            percent: 100,
+            title: 'Güncelleme tamamlandı',
+            detail: 'Anka Web ' + pendingUpdate.version + ' başarıyla kuruldu. Devam etmek için Bitir düğmesine basın.'
+        });
+        await finished;
+        await waitForFirstLaunchWindowReady();
+        markFirstLaunchDone();
+        removeFirstRunRecord(FIRST_RUN_ACCEPTED_FILE);
+        removeFirstRunRecord(FIRST_RUN_UPDATE_FILE);
+        splash.close();
+        if (activeSplash === splash) activeSplash = null;
+        return none;
     }
-    clearTimeout(showTimer);
-    markFirstLaunchDone();
+    if (pendingUpdate) removeFirstRunRecord(FIRST_RUN_UPDATE_FILE);
+
+    const splash = createSplash({ allowDefer: true, requireConsent: !accepted });
+    activeSplash = splash;
+    splash.update({ phase: 'check', status: 'Güncelleme denetleniyor', detail: 'Anka Web sürüm bilgisi güvenli bağlantı üzerinden kontrol ediliyor.' });
+    let manifestCheck = fetchManifest(QUICK_TIMEOUT_MS).then(
+        (value) => ({ manifest: value }),
+        (error) => ({ error: error })
+    );
+    if (!accepted) {
+        const continued = waitForSplashAction(splash, ['continue']);
+        await splash.open();
+        await continued;
+        writeFirstRunRecord(FIRST_RUN_ACCEPTED_FILE, { acceptedAt: Date.now(), version: CURRENT_VERSION });
+    } else await splash.open();
+
+    let manifest;
+    try {
+        for (;;) {
+            splash.update({
+                phase: 'check',
+                percent: -1,
+                status: 'Güncelleme denetleniyor',
+                detail: 'Anka Web sürüm bilgisi güvenli bağlantı üzerinden kontrol ediliyor.'
+            });
+            const result = await manifestCheck;
+            if (!result.error) {
+                manifest = result.manifest;
+                break;
+            }
+            const err = result.error;
+            logWarn('runFirstLaunch manifest check', err);
+            splash.update({
+                phase: 'check-error',
+                status: 'Güncelleme denetlenemedi',
+                detail: (err && err.message ? err.message : 'Sunucuya bağlanılamadı') + '. Yeniden deneyebilir veya güncellemeyi daha sonra yapabilirsiniz.'
+            });
+            const action = await waitForSplashAction(splash, ['retry', 'later']);
+            if (action === 'later') {
+                deferAutoUpdateThisSession = true;
+                return completeFirstLaunch(splash, 'Kurulum tamamlandı', 'Güncelleme daha sonra yapılacak. Anka Web’i Ayarlar bölümünden istediğiniz zaman güncelleyebilirsiniz.');
+            }
+            manifestCheck = fetchManifest(QUICK_TIMEOUT_MS).then(
+                (value) => ({ manifest: value }),
+                (error) => ({ error: error })
+            );
+        }
+    } catch (err) {
+        logError('runFirstLaunch', err);
+        throw err;
+    }
     const version = manifest ? String(manifest.version || '').trim() : '';
     const available = VERSION_RE.test(version) && compareVersions(version, CURRENT_VERSION) > 0;
     if (!available) {
-        return { proceed: true, release: () => { try { splash.close(); } catch (e) {} if (activeSplash === splash) activeSplash = null; } };
+        const detail = VERSION_RE.test(version)
+            ? 'Anka Web ' + CURRENT_VERSION + ' güncel. Kurulum tamamlandı.'
+            : 'Güncelleme bilgisi doğrulanamadı. Anka Web kuruldu; güncellemeyi daha sonra Ayarlar bölümünden denetleyebilirsiniz.';
+        return completeFirstLaunch(splash, 'Anka Web hazır', detail);
     }
-    splash.update({ phase: 'prepare', percent: -1, version: version });
-    splash.open();
+
+    const controller = new AbortController();
+    let deferred = false;
+    let installing = false;
+    const removeAction = splash.onAction((action) => {
+        if (action !== 'later' || installing) return;
+        deferred = true;
+        deferAutoUpdateThisSession = true;
+        deferredVersion = version;
+        controller.abort();
+    });
     try {
         let lastPush = 0;
         await installUpdate({
             currentVersion: CURRENT_VERSION,
             version: version,
             manifest: manifest,
+            signal: controller.signal,
+            beforeLaunch: () => writeFirstRunRecord(FIRST_RUN_UPDATE_FILE, { version: version, at: Date.now() }),
             onProgress: (info) => {
                 const now = Date.now();
                 if (info && info.phase === 'download' && info.percent < 100 && now - lastPush < 80) return;
                 lastPush = now;
-                splash.update(info);
+                if (info && info.phase === 'install') installing = true;
+                const statuses = {
+                    prepare: 'Güncelleme paketi hazırlanıyor',
+                    download: 'Güncelleme paketi indiriliyor',
+                    install: 'Güncelleme paketi doğrulandı',
+                    restart: 'Uygulama yeniden başlatılıyor'
+                };
+                const detail = info && info.phase === 'download'
+                    ? 'Paket güvenli bağlantı üzerinden indiriliyor.'
+                    : 'Sürüm ' + version;
+                splash.update(Object.assign({}, info, { status: statuses[info.phase] || 'Güncelleme hazırlanıyor', detail: detail }));
             }
         });
-        splash.update({ phase: 'restart', percent: 100, version: version });
+        removeAction();
+        splash.update({ phase: 'restart', percent: 100, version: version, status: 'Güncelleme indirildi', detail: 'Yeni sürüm kuruluyor. Anka Web otomatik olarak yeniden açılacak.' });
         await sleep(HANDOFF_PAUSE_MS);
         quitSoon();
         return { proceed: false, release() {} };
     } catch (err) {
+        removeAction();
+        if (deferred) {
+            return completeFirstLaunch(splash, 'Kurulum tamamlandı', 'Güncelleme daha sonra yapılacak. İndirme iptal edildi ve Anka Web kullanılmaya hazır.');
+        }
         logError('runFirstLaunch', err);
-        try { splash.close(); } catch (e) {}
-        if (activeSplash === splash) activeSplash = null;
-        return { proceed: true, release() {} };
+        deferAutoUpdateThisSession = true;
+        removeFirstRunRecord(FIRST_RUN_UPDATE_FILE);
+        return completeFirstLaunch(splash, 'Güncelleme tamamlanamadı', (err && err.message ? err.message : 'Güncelleme sırasında hata oluştu') + '. Anka Web kullanılabilir; güncellemeyi daha sonra yeniden deneyebilirsiniz.');
     }
 }
 
@@ -2010,13 +2196,13 @@ function checkUpdates(win) {
         safeCall(() => cleanStaleFiles(prepareUpdaterDir()), null);
     }
     const doCheck = async () => {
-        if (!targetWin || targetWin.isDestroyed() || isSplashOpen()) return;
+        if (!targetWin || targetWin.isDestroyed() || isSplashOpen() || deferAutoUpdateThisSession) return;
         try {
             const manifest = await fetchManifest(QUICK_TIMEOUT_MS);
             const version = String(manifest.version || '').trim();
             if (!VERSION_RE.test(version)) return;
             if (compareVersions(version, CURRENT_VERSION) <= 0) return;
-            if (version === notifiedVersion) return;
+            if (version === notifiedVersion || version === deferredVersion) return;
             if (await readAutoUpdateSetting(targetWin)) {
                 notifiedVersion = version;
                 const ok = await runSilentUpdate(manifest, version, targetWin);
@@ -2024,16 +2210,10 @@ function checkUpdates(win) {
                 return;
             }
             notifiedVersion = version;
-            let notes = '';
-            try {
-                const release = await fetchRelease(version, new AbortController().signal);
-                notes = release.notes;
-            } catch (e) {}
             try {
                 targetWin.webContents.send('update-available', {
                     version: version,
-                    currentVersion: CURRENT_VERSION,
-                    notes: notes
+                    currentVersion: CURRENT_VERSION
                 });
             } catch (e) {}
         } catch (err) {
@@ -2055,4 +2235,4 @@ safeAsync(async () => {
     else if (process.platform === 'linux') await ensureLinuxService();
 });
 
-module.exports = { checkUpdates, runFirstLaunch, isSplashOpen, logPath: () => mainLogPath };
+module.exports = { checkUpdates, runFirstLaunch, isSplashOpen, markFirstLaunchWindowReady, logPath: () => mainLogPath };

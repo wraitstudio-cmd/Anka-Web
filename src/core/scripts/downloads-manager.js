@@ -1,14 +1,14 @@
 const popupStyle = `
 #downloads-popup {
     position: fixed;
-    width: min(440px, calc(100vw - 16px));
-    max-height: min(580px, calc(100dvh - 16px));
+    width: min(360px, calc(100vw - 16px));
+    max-height: min(420px, calc(100dvh - 16px));
     background: var(--bg-secondary, #18181b);
     color: var(--text-color, #f4f4f5);
     border: 1px solid var(--border-color, #27272a);
-    border-radius: 16px;
-    box-shadow: 0 20px 60px rgba(0,0,0,0.7);
-    z-index: 100000;
+    border-radius: 12px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.48);
+    z-index: 2000002;
     display: none;
     flex-direction: column;
     font-family: 'Segoe UI', system-ui, sans-serif;
@@ -17,18 +17,19 @@ const popupStyle = `
 }
 #downloads-popup * { box-sizing: border-box; }
 .dl-popup-header {
-    padding: 14px 18px;
+    min-height: 48px;
+    padding: 0 14px;
     border-bottom: 1px solid var(--border-color, #27272a);
-    font-weight: 600;
-    font-size: 14px;
-    background: var(--bg-primary, #121214);
+    font-weight: 650;
+    font-size: 13px;
+    background: var(--bg-secondary, #18181b);
     display: flex;
     justify-content: space-between;
     align-items: center;
 }
 .dl-header-actions {
     display: flex;
-    gap: 12px;
+    gap: 10px;
     align-items: center;
 }
 .dl-header-btn {
@@ -42,73 +43,56 @@ const popupStyle = `
     transition: color 0.2s;
 }
 .dl-header-btn:hover { color: var(--accent, #ff4757); }
-.dl-stats-bar {
-    display: flex;
-    justify-content: space-between;
-    padding: 8px 18px;
-    background: rgba(255, 255, 255, 0.02);
-    border-bottom: 1px solid var(--border-color, #27272a);
-    font-size: 11px;
-    color: var(--text-secondary, #a1a1aa);
-}
-.dl-search-bar-container {
-    padding: 10px 18px;
-    background: var(--bg-primary, #121214);
-    border-bottom: 1px solid var(--border-color, #27272a);
-    display: flex;
-    gap: 8px;
-}
-.dl-search-input {
-    flex-grow: 1;
-    background: var(--bg-tertiary, #27272a);
-    border: 1px solid var(--border-color, #3f3f46);
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 12px;
-    color: var(--text-color, #f4f4f5);
-    outline: none;
-}
-.dl-search-input:focus { border-color: var(--accent, #ff4757); }
-.dl-filter-select {
-    background: var(--bg-tertiary, #27272a);
-    border: 1px solid var(--border-color, #3f3f46);
-    border-radius: 6px;
-    padding: 6px;
-    font-size: 11px;
-    color: var(--text-color, #f4f4f5);
-    outline: none;
-    cursor: pointer;
-}
 .dl-popup-body {
     overflow-y: auto;
-    flex-grow: 1;
-    padding: 4px 0;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 2px 0;
     background: var(--bg-secondary, #18181b);
-    scroll-behavior: smooth;
+    overscroll-behavior: contain;
 }
 .dl-popup-item {
-    padding: 12px 18px;
+    min-height: 76px;
+    padding: 10px 12px;
     border-bottom: 1px solid var(--border-color, #27272a);
     display: flex;
-    flex-direction: column;
-    gap: 6px;
+    align-items: center;
+    gap: 11px;
     transition: background 0.2s;
-    will-change: background;
 }
 .dl-popup-item:hover { background: var(--bg-primary, #121214); }
 .dl-popup-item:last-child { border-bottom: none; }
+.dl-file-icon {
+    display: flex;
+    flex: 0 0 42px;
+    align-items: center;
+    justify-content: center;
+    width: 42px;
+    height: 48px;
+    border: 1px solid var(--border-color, #3f3f46);
+    border-radius: 7px;
+    background: var(--bg-tertiary, #27272a);
+    color: #8ab4f8;
+    font-size: 9px;
+    font-weight: 750;
+    letter-spacing: .03em;
+}
+.dl-file-content { flex: 1 1 auto; min-width: 0; }
+.dl-file-layout { display: flex; align-items: center; gap: 11px; width: 100%; min-width: 0; }
 .dl-file-top {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
+    align-items: center;
     gap: 8px;
 }
 .dl-file-title {
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 550;
     color: var(--text-color, #f4f4f5);
     cursor: pointer;
-    word-break: break-all;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     flex-grow: 1;
 }
 .dl-file-title:hover { color: var(--accent, #ff4757); }
@@ -117,12 +101,13 @@ const popupStyle = `
     color: var(--text-secondary, #a1a1aa);
     white-space: nowrap;
 }
-.dl-file-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.dl-file-info { font-size: 11px; color: var(--text-secondary, #a1a1aa); line-height: 1.4; display: flex; align-items: center; gap: 6px; }
+.dl-file-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 22px; }
+.dl-file-info { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-secondary, #a1a1aa); line-height: 1.4; display: flex; align-items: center; gap: 6px; }
 .dl-file-info.error-text { color: #f28b82; font-weight: 500; }
 .dl-file-info.secure-text { color: #34d399; font-weight: 500; }
 .dl-file-info.warning-text { color: #fbbf24; font-weight: 500; }
-.dl-btn-group { display: flex; gap: 6px; }
+.dl-btn-group { display: flex; gap: 4px; opacity: 0; transition: opacity .12s ease; }
+.dl-popup-item:hover .dl-btn-group,.dl-popup-item:focus-within .dl-btn-group { opacity: 1; }
 .dl-popup-btn {
     background: var(--bg-tertiary, #27272a);
     border: 1px solid var(--border-color, #3f3f46);
@@ -141,16 +126,43 @@ const popupStyle = `
 .dl-progress-fill { background: var(--accent, #ff4757); height: 100%; width: 0%; transition: width 0.1s linear; }
 .dl-progress-fill.interrupted { background: #ff9800; }
 .dl-progress-fill.secure { background: #34d399; }
-.dl-empty { padding: 40px 20px; text-align: center; color: var(--text-secondary, #a1a1aa); font-size: 13px; }
+.dl-empty { padding: 30px 18px; text-align: center; color: var(--text-secondary, #a1a1aa); font-size: 12px; }
+.dl-popup-footer { display: flex; justify-content: center; padding: 10px 12px; border-top: 1px solid var(--border-color, #27272a); }
+.dl-popup-footer .dl-header-btn { color: #8ab4f8; font-weight: 600; }
 @media (pointer: coarse) {
-    .dl-popup-btn, .dl-header-btn, .dl-filter-select { min-height: 44px; padding-left: 10px; padding-right: 10px; }
-    .dl-header-actions { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-    .dl-search-input { min-height: 44px; }
+    .dl-popup-btn, .dl-header-btn { min-height: 44px; padding-left: 10px; padding-right: 10px; }
+    .dl-header-actions { gap: 6px; }
 }
 `;
 
-let currentFilter = 'all';
-let currentSearch = '';
+const activeDownloads = new Set();
+let popupRefreshTimer = 0;
+
+function updateDownloadsIndicator() {
+    const button = document.getElementById('downloads-btn');
+    const badge = document.getElementById('dl-badge');
+    if (!button || !badge) return;
+    const count = activeDownloads.size;
+    button.classList.toggle('downloading', count > 0);
+    badge.textContent = count > 9 ? '9+' : String(count);
+    badge.classList.toggle('show', count > 0);
+    button.setAttribute('aria-label', count > 0 ? `İndirilenler, ${count} indirme sürüyor` : 'İndirilenler');
+}
+
+function loadDownloadsIndicator() {
+    const { ipcRenderer } = require('electron');
+    ipcRenderer.invoke('get-downloads-list').then((list) => {
+        activeDownloads.clear();
+        if (Array.isArray(list)) {
+            list.forEach((item) => {
+                if (item.state === 'progressing' && !item.isPaused) activeDownloads.add(String(item.id));
+            });
+        }
+        updateDownloadsIndicator();
+    }).catch((error) => {
+        console.error('İndirme durumu alınamadı:', error);
+    });
+}
 
 function updatePopupPosition() {
     const popup = document.getElementById('downloads-popup');
@@ -158,8 +170,8 @@ function updatePopupPosition() {
     if (!popup || !btn || popup.style.display !== 'flex') return;
     const rect = btn.getBoundingClientRect();
     popup.style.maxHeight = Math.max(0, window.innerHeight - 16) + 'px';
-    const width = popup.offsetWidth || Math.min(440, window.innerWidth - 16);
-    const height = popup.offsetHeight || Math.min(580, window.innerHeight - 16);
+    const width = popup.offsetWidth || Math.min(360, window.innerWidth - 16);
+    const height = popup.offsetHeight || Math.min(420, window.innerHeight - 16);
     const below = rect.bottom + 8;
     const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, rect.top - height - 8);
     const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
@@ -178,44 +190,28 @@ function injectDownloadsPopup() {
     popupDiv.id = 'downloads-popup';
     popupDiv.innerHTML = `
         <div class="dl-popup-header">
-            <span>📥 Gelişmiş İndirilenler</span>
+            <span>İndirilenler</span>
             <div class="dl-header-actions">
-                <button class="dl-header-btn" id="dl-open-page-btn" type="button">Tam sayfa</button>
-                <button class="dl-header-btn" id="dl-open-folder-btn">Klasör</button>
-                <button class="dl-header-btn" id="dl-clear-history-btn">Temizle</button>
+                <button class="dl-header-btn" id="dl-clear-history-btn" type="button">Temizle</button>
+                <button class="dl-header-btn" id="dl-close-popup-btn" type="button" aria-label="Kapat">✕</button>
             </div>
         </div>
-        <div class="dl-stats-bar">
-            <span id="dl-stat-count">Toplam: 0 dosya</span>
-            <span id="dl-stat-speed">Hız: 0 KB/s</span>
-        </div>
-        <div class="dl-search-bar-container">
-            <input type="text" class="dl-search-input" id="dl-search-box" placeholder="İndirilenlerde ara...">
-            <select class="dl-filter-select" id="dl-filter-select">
-                <option value="all">Tümü</option>
-                <option value="active">İndirilenler</option>
-                <option value="completed">Tamamlananlar</option>
-                <option value="security">Güvenlik Riskli</option>
-            </select>
-        </div>
         <div class="dl-popup-body" id="dl-popup-list"></div>
+        <div class="dl-popup-footer"><button class="dl-header-btn" id="dl-open-page-btn" type="button">Tüm indirmeleri göster</button></div>
     `;
     document.body.appendChild(popupDiv);
 
-    document.getElementById('dl-open-folder-btn')?.addEventListener('click', openDownloadsFolder);
     document.getElementById('dl-open-page-btn')?.addEventListener('click', () => {
         const popup = document.getElementById('downloads-popup');
         if (popup) popup.style.display = 'none';
+        document.getElementById('downloads-btn')?.setAttribute('aria-expanded', 'false');
         if (typeof window.openAnkaPage === 'function') window.openAnkaPage('downloads');
     });
     document.getElementById('dl-clear-history-btn')?.addEventListener('click', clearDownloadList);
-    document.getElementById('dl-search-box')?.addEventListener('input', (e) => {
-        currentSearch = e.target.value;
-        renderPopupItems();
-    });
-    document.getElementById('dl-filter-select')?.addEventListener('change', (e) => {
-        currentFilter = e.target.value;
-        renderPopupItems();
+    document.getElementById('dl-close-popup-btn')?.addEventListener('click', () => {
+        const popup = document.getElementById('downloads-popup');
+        if (popup) popup.style.display = 'none';
+        document.getElementById('downloads-btn')?.setAttribute('aria-expanded', 'false');
     });
 
     document.addEventListener('click', (e) => {
@@ -223,6 +219,16 @@ function injectDownloadsPopup() {
         const btn = document.getElementById('downloads-btn');
         if (popup && popup.style.display === 'flex' && !popup.contains(e.target) && (!btn || !btn.contains(e.target))) {
             popup.style.display = 'none';
+            if (btn) btn.setAttribute('aria-expanded', 'false');
+        }
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        const popup = document.getElementById('downloads-popup');
+        const btn = document.getElementById('downloads-btn');
+        if (popup && popup.style.display === 'flex') {
+            popup.style.display = 'none';
+            if (btn) btn.setAttribute('aria-expanded', 'false');
         }
     });
 
@@ -239,22 +245,28 @@ function injectDownloadsPopup() {
     });
 
     setupIpcListeners();
+    loadDownloadsIndicator();
 }
 
 async function openDownloadsPage() {
-    if (typeof window.openAnkaPage === 'function') {
-        window.openAnkaPage('downloads');
-        return;
-    }
     const popup = document.getElementById('downloads-popup');
     if (!popup) return;
 
-    if (popup.style.display === 'flex') {
+    const opening = popup.style.display !== 'flex';
+    if (!opening) {
         popup.style.display = 'none';
+        document.getElementById('downloads-btn')?.setAttribute('aria-expanded', 'false');
     } else {
         popup.style.display = 'flex';
         updatePopupPosition();
-        await renderPopupItems();
+        document.getElementById('downloads-btn')?.setAttribute('aria-expanded', 'true');
+        try {
+            await renderPopupItems();
+        } catch (error) {
+            console.error('İndirmeler yüklenemedi:', error);
+            const listContainer = document.getElementById('dl-popup-list');
+            if (listContainer) listContainer.textContent = 'İndirmeler yüklenemedi.';
+        }
         updatePopupPosition();
     }
 }
@@ -295,42 +307,18 @@ function escapeDownloadText(value) {
 async function renderPopupItems() {
     const { ipcRenderer } = require('electron');
     const listContainer = document.getElementById('dl-popup-list');
-    const statCount = document.getElementById('dl-stat-count');
     if (!listContainer) return;
 
     const list = await ipcRenderer.invoke('get-downloads-list');
     if (!list || list.length === 0) {
-        listContainer.innerHTML = '<div class="dl-empty">Henüz bir indirme geçmişi yok.</div>';
-        if (statCount) statCount.innerText = 'Toplam: 0 dosya';
-        return;
-    }
-
-    const filteredList = list.filter(item => {
-        const matchesSearch = !currentSearch || item.fileName.toLowerCase().includes(currentSearch.toLowerCase());
-        if (!matchesSearch) return false;
-
-        const sec = checkSecurityRisk(item.fileName);
-        if (currentFilter === 'active') {
-            return item.state === 'progressing';
-        } else if (currentFilter === 'completed') {
-            return item.state === 'completed';
-        } else if (currentFilter === 'security') {
-            return sec.risky;
-        }
-        return true;
-    });
-
-    if (statCount) statCount.innerText = `Toplam: ${list.length} dosya (${filteredList.length} filtrelendi)`;
-
-    if (filteredList.length === 0) {
-        listContainer.innerHTML = '<div class="dl-empty">Eşleşen indirme öğesi bulunamadı.</div>';
+        listContainer.innerHTML = '<div class="dl-empty">Henüz indirilen dosya yok.</div>';
         return;
     }
 
     listContainer.innerHTML = '';
     const fragment = document.createDocumentFragment();
 
-    filteredList.slice().reverse().forEach(item => {
+    list.slice().reverse().slice(0, 4).forEach(item => {
         const itemDiv = document.createElement('div');
         itemDiv.className = 'dl-popup-item';
         itemDiv.id = 'pdl-' + item.id;
@@ -353,10 +341,10 @@ async function renderPopupItems() {
         } else if (item.state === 'completed') {
             if (security.risky) {
                 infoClass = 'dl-file-info warning-text';
-                metaText = `⚠️ ${security.message} • ` + formatBytes(item.totalBytes || item.receivedBytes);
+                metaText = 'Dosya türü riskli • ' + formatBytes(item.totalBytes || item.receivedBytes);
             } else {
                 infoClass = 'dl-file-info';
-                metaText = `${security.message} • ` + formatBytes(item.totalBytes || item.receivedBytes);
+                metaText = formatBytes(item.totalBytes || item.receivedBytes) + ' • Bitti';
             }
         } else if (isInterrupted) {
             infoClass = 'dl-file-info error-text';
@@ -365,18 +353,23 @@ async function renderPopupItems() {
             metaText = 'İptal Edildi';
         }
 
+        const extension = String(item.fileName || '').split('.').pop().slice(0, 4).toUpperCase();
         const itemDivContent = document.createElement('div');
+        itemDivContent.className = 'dl-file-layout';
         itemDivContent.innerHTML = `
-            <div class="dl-file-top">
-                <div class="dl-file-title" id="ptitle-${item.id}">${escapeDownloadText(item.fileName)}</div>
-                <div class="dl-file-speed" id="pspeed-${item.id}"></div>
-            </div>
-            <div class="dl-file-row">
-                <div class="${infoClass}" id="pmeta-${item.id}">${metaText}</div>
-                <div class="dl-btn-group" id="paction-${item.id}"></div>
-            </div>
-            <div class="dl-progress-bg" id="pprog-container-${item.id}" style="display: ${((isProgressing || isInterrupted) ? 'block' : 'none')}">
-                <div class="dl-progress-fill ${isInterrupted ? 'interrupted' : (security.risky ? 'interrupted' : 'secure')}" id="pbar-${item.id}" style="width: ${percent}%"></div>
+            <div class="dl-file-icon" aria-hidden="true">${escapeDownloadText(extension || 'FILE')}</div>
+            <div class="dl-file-content">
+                <div class="dl-file-top">
+                    <div class="dl-file-title" id="ptitle-${item.id}" title="${escapeDownloadText(item.fileName)}">${escapeDownloadText(item.fileName)}</div>
+                    <div class="dl-file-speed" id="pspeed-${item.id}"></div>
+                </div>
+                <div class="dl-file-row">
+                    <div class="${infoClass}" id="pmeta-${item.id}">${metaText}</div>
+                    <div class="dl-btn-group" id="paction-${item.id}"></div>
+                </div>
+                <div class="dl-progress-bg" id="pprog-container-${item.id}" style="display: ${((isProgressing || isInterrupted) ? 'block' : 'none')}">
+                    <div class="dl-progress-fill ${isInterrupted ? 'interrupted' : (security.risky ? 'interrupted' : 'secure')}" id="pbar-${item.id}" style="width: ${percent}%"></div>
+                </div>
             </div>
         `;
         itemDiv.appendChild(itemDivContent);
@@ -499,11 +492,22 @@ function setupIpcListeners() {
     });
 
     ipcRenderer.on('download-progress', (e, data) => {
+        if (data.state === 'progressing' && !data.isPaused) activeDownloads.add(String(data.id));
+        else activeDownloads.delete(String(data.id));
+        updateDownloadsIndicator();
+
+        const popup = document.getElementById('downloads-popup');
+        if (popup && popup.style.display === 'flex' && !document.getElementById('pdl-' + data.id)) {
+            clearTimeout(popupRefreshTimer);
+            popupRefreshTimer = setTimeout(() => {
+                renderPopupItems().catch((error) => console.error('İndirmeler yenilenemedi:', error));
+            }, 250);
+        }
+
         const container = document.getElementById('pprog-container-' + data.id);
         const bar = document.getElementById('pbar-' + data.id);
         const meta = document.getElementById('pmeta-' + data.id);
         const speedEl = document.getElementById('pspeed-' + data.id);
-        const statSpeed = document.getElementById('dl-stat-speed');
 
         if (bar && meta) {
             const percent = data.totalBytes > 0 ? Math.round((data.receivedBytes / data.totalBytes) * 100) : 0;
@@ -512,7 +516,6 @@ function setupIpcListeners() {
             
             if (speedEl && data.speed) {
                 speedEl.innerText = formatBytes(data.speed) + '/s';
-                if (statSpeed) statSpeed.innerText = `Anlık Hız: ${formatBytes(data.speed)}/s`;
             }
 
             let statusString = '';
@@ -532,7 +535,9 @@ function setupIpcListeners() {
         }
     });
 
-    ipcRenderer.on('download-done', () => {
+    ipcRenderer.on('download-done', (event, data) => {
+        if (data && data.id !== undefined) activeDownloads.delete(String(data.id));
+        updateDownloadsIndicator();
         const popup = document.getElementById('downloads-popup');
         if (popup && popup.style.display === 'flex') {
             renderPopupItems();

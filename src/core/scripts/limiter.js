@@ -10,7 +10,6 @@ function createLimitPanel() {
         .limit-slider { width: 100%; height: 6px; background: var(--hover, #27272a); border-radius: 3px; appearance: none; outline: none; accent-color: var(--accent, #ff4757); }
         .limit-slider::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; background: var(--accent, #ff4757); border: 2px solid var(--panel, #18181b); border-radius: 50%; cursor: pointer; }
         .l-btn-act { width: 100%; min-height: 48px; background: var(--accent, #ff4757); border: none; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold; color: #fff; font-size: 15px; touch-action: manipulation; }
-        #limit-panel input[type="checkbox"] { accent-color: var(--accent, #ff4757); width: 20px; height: 20px; }
         #limit-panel h2 { color: var(--accent, #ff4757) !important; }
         #limit-panel button[onclick="toggleLimit()"] { color: var(--text-secondary, #a1a1aa) !important; min-width: 40px; min-height: 40px; touch-action: manipulation; }
         #limit-panel span { color: var(--accent, #ff4757) !important; }
@@ -40,9 +39,6 @@ function createLimitPanel() {
         <div class="limit-item">
             <label for="limit-cache">Bellek önbelleği sınırı: <span id="limit-cache-val">500 MB</span></label>
             <input id="limit-cache" type="range" class="limit-slider" min="100" max="5000" step="100" oninput="updateLimitValue('limit-cache-val', this.value, ' MB')">
-        </div>
-        <div class="limit-item">
-            <label for="gpu-check">Donanım hızlandırma <input type="checkbox" id="gpu-check" style="float:right;"></label>
         </div>
         <button class="l-btn-act" onclick="applyLimits()">Ayarları Uygula</button>
     </div>`;
@@ -77,11 +73,13 @@ function syncLimitPanel() {
     const sleep = document.getElementById('limit-sleep');
     const cache = document.getElementById('limit-cache');
     if (!tabs || !liveTabs || !sleep || !cache) return;
-    tabs.value = getValue('max-tabs', 10, 1, 30);
-    liveTabs.value = getValue('max-live-tabs', 10, 1, 30);
-    sleep.value = getValue('tab-sleep-minutes', 20, 0, 60);
+    const lowEnd = !!(window.ANKA_ENV && window.ANKA_ENV.lowEnd) ||
+        (navigator.deviceMemory || 8) <= 4 ||
+        (navigator.hardwareConcurrency || 4) <= 2;
+    tabs.value = getValue('max-tabs', lowEnd ? 8 : 10, 1, 30);
+    liveTabs.value = getValue('max-live-tabs', lowEnd ? 4 : 8, 1, 30);
+    sleep.value = getValue('tab-sleep-minutes', lowEnd ? 5 : 20, 0, 60);
     cache.value = getValue('cache-size-limit', 500, 100, 5000);
-    document.getElementById('gpu-check').checked = localStorage.getItem('set_hw-accel') !== 'false';
     updateLimitValue('limit-tabs-val', tabs.value);
     updateLimitValue('limit-live-tabs-val', liveTabs.value);
     updateLimitValue('limit-sleep-val', sleep.value, ' dk', true);
@@ -110,7 +108,7 @@ function toggleLimit() {
     }
 }
 
-function applyLimits() {
+async function applyLimits() {
     try {
         const getNumVal = (elementId, min, max, defaultVal) => {
             const el = document.getElementById(elementId);
@@ -120,43 +118,39 @@ function applyLimits() {
             return Math.max(min, Math.min(max, val));
         };
 
-        const gpuCheckEl = document.getElementById('gpu-check');
-        const currentGpu = gpuCheckEl ? gpuCheckEl.checked : true;
-        const previousGpu = localStorage.getItem('set_hw-accel') !== 'false';
-
         const values = {
-            'max-tabs': getNumVal('limit-tabs', 1, 100, 10),
-            'max-live-tabs': getNumVal('limit-live-tabs', 1, 30, 10),
-            'tab-sleep-minutes': getNumVal('limit-sleep', 0, 1440, 20),
-            'cache-size-limit': getNumVal('limit-cache', 10, 5000, 500),
-            'hw-accel': String(currentGpu)
+            'max-tabs': getNumVal('limit-tabs', 1, 30, 10),
+            'max-live-tabs': getNumVal('limit-live-tabs', 1, 30, 8),
+            'tab-sleep-minutes': getNumVal('limit-sleep', 0, 60, 20),
+            'cache-size-limit': getNumVal('limit-cache', 100, 5000, 500)
         };
 
+        const isPrivate = !!(window.ANKA_ENV && window.ANKA_ENV.isPrivate);
+        const profileScoped = !!window.ANKA_PROFILE_STORAGE_SCOPED;
+        const shouldPersist = !!(window.ANKA_ENV && window.ANKA_ENV.isElectron) &&
+            !isPrivate && !profileScoped;
+        let ipc = null;
+        if (shouldPersist) {
+            try { ipc = window.require('electron').ipcRenderer; }
+            catch (err) { throw new Error('Ayar kaydetme bağlantısı başlatılamadı.'); }
+            if (!ipc || typeof ipc.invoke !== 'function') throw new Error('Ayar kaydetme bağlantısı kullanılamıyor.');
+        }
+        const pendingSaves = [];
         for (const [id, value] of Object.entries(values)) {
             const stringVal = String(value);
             localStorage.setItem('set_' + id, stringVal);
-            
-            try {
-                const ipc = window.require ? window.require('electron').ipcRenderer : null;
-                if (ipc) {
-                    ipc.send('settings-update', { id, val: value });
-                    ipc.send('save-app-setting', { id, val: stringVal });
-                }
-            } catch (ipcErr) {
-                console.warn(`IPC gönderilemedi (${id}):`, ipcErr);
+            if (ipc) {
+                pendingSaves.push(ipc.invoke('save-app-setting:commit', { id, val: stringVal }).then((result) => {
+                    if (!result || !result.ok) throw new Error('Ayar kaydedilemedi: ' + id);
+                }));
             }
         }
 
         if (typeof window.__ankaApplyLimits === 'function') window.__ankaApplyLimits();
+        await Promise.all(pendingSaves);
 
-        const restartRequired = previousGpu !== currentGpu;
-        
         if (typeof showLimitToast === 'function') {
-            showLimitToast(
-                restartRequired 
-                    ? 'Ayarlar kaydedildi. Donanım hızlandırma değişikliği yeniden başlatınca geçerli olur.' 
-                    : 'Performans limitleri anında uygulandı.'
-            );
+            showLimitToast('Performans limitleri anında uygulandı.');
         }
 
         if (typeof toggleLimit === 'function') {
@@ -164,9 +158,9 @@ function applyLimits() {
         }
 
     } catch (err) {
-        console.error('applyLimits hatası:', err);
+        console.error('Performans limitleri uygulanamadı:', err);
         if (typeof showLimitToast === 'function') {
-            showLimitToast('Ayarlar uygulanırken bir hata oluştu.');
+            showLimitToast(err && err.message ? err.message : 'Performans limitleri uygulanamadı.');
         }
     }
 }

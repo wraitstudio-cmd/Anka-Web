@@ -47,8 +47,6 @@ function protocolArgs() {
 
 function applyPerformanceSwitches() {
     const sw = app.commandLine;
-    sw.appendSwitch('enable-gpu-rasterization');
-    sw.appendSwitch('enable-zero-copy');
     sw.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
     if (process.platform === 'linux') {
         sw.appendSwitch('ozone-platform-hint', 'auto');
@@ -81,17 +79,19 @@ function setupDefaultBrowser(options = {}) {
         return win;
     };
 
-    const deliver = (targets, command = null) => {
+    const flushPending = (focus = false) => {
+        if (!focus && !pending.length && !pendingCommands.length) return;
         const win = focusWindow();
-        if (!targets.length && !command) return;
         const contents = win && !win.webContents.isDestroyed() ? win.webContents : null;
-        if (rendererReady && contents && !contents.isLoading()) {
-            if (targets.length) contents.send('open-external-url', targets);
-            if (command) contents.send('launch-command', command);
-        } else {
-            pending.push(...targets);
-            if (command) pendingCommands.push(command);
-        }
+        if (!rendererReady || !contents || contents.isLoading()) return;
+        if (pending.length) contents.send('open-external-url', pending.splice(0));
+        if (pendingCommands.length) pendingCommands.splice(0).forEach((command) => contents.send('launch-command', command));
+    };
+
+    const deliver = (targets, command = null) => {
+        pending.push(...targets);
+        if (command) pendingCommands.push(command);
+        flushPending(true);
     };
 
     const pickCommand = (argv) => {
@@ -116,10 +116,7 @@ function setupDefaultBrowser(options = {}) {
 
     ipcMain.on('anka-renderer-ready', (event) => {
         rendererReady = true;
-        if (pending.length && !event.sender.isDestroyed()) event.sender.send('open-external-url', pending.splice(0));
-        if (pendingCommands.length && !event.sender.isDestroyed()) {
-            pendingCommands.splice(0).forEach((command) => event.sender.send('launch-command', command));
-        }
+        if (event.sender && !event.sender.isDestroyed()) flushPending();
     });
 
     const checkDefault = async () => {
@@ -156,10 +153,8 @@ function setupDefaultBrowser(options = {}) {
     ipcMain.handle('anka-set-default-browser', () => makeDefault());
 
     pending.push(...pickTargets(process.argv));
-    const initialCommand = pickCommand(process.argv);
-    if (initialCommand) pendingCommands.push(initialCommand);
 
-    return { primary: true, deliver, checkDefault, makeDefault };
+    return { primary: true, deliver, flushPending, checkDefault, makeDefault };
 }
 
 module.exports = { setupDefaultBrowser, pickTargets };

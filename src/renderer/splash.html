@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Anka Web</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f5f7;--surface:#fff;--surface-soft:#f7f8fa;--line:#e4e7ec;--text:#20242b;--muted:#69717d;--accent:#df4658;--accent-hover:#c93649;--track:#e8ebef;--shadow:0 24px 70px rgba(20,25,35,.18)}
+@media(prefers-color-scheme:dark){:root{--bg:#14161a;--surface:#1b1e23;--surface-soft:#20242a;--line:#30353d;--text:#f2f4f7;--muted:#a0a8b3;--accent:#ff596a;--accent-hover:#f0475b;--track:#30353d;--shadow:0 24px 70px rgba(0,0,0,.4)}}
+*{box-sizing:border-box}
+html,body{width:100%;height:100%;margin:0;overflow:hidden}
+body{display:grid;place-items:center;background:transparent;color:var(--text);font:14px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;-webkit-app-region:drag;user-select:none}
+button,label,input{font:inherit}
+.shell{width:calc(100% - 24px);height:calc(100% - 24px);min-height:0;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
+.brand{height:74px;display:flex;align-items:center;gap:12px;padding:0 24px;border-bottom:1px solid var(--line);flex:0 0 auto}
+.brand img{width:36px;height:36px;object-fit:contain}
+.brand-name{font-size:15px;font-weight:650;letter-spacing:-.02em}
+.brand-version{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.content{flex:1;min-height:0;display:flex;flex-direction:column;padding:26px 30px 22px}
+.view{flex:1;min-height:0;display:flex;flex-direction:column}
+.view[hidden],.actions[hidden],.progress[hidden]{display:none}
+h1{margin:0 0 7px;font-size:21px;line-height:1.25;font-weight:650;letter-spacing:-.035em}
+.intro{margin:0 0 20px;color:var(--muted);font-size:13px;line-height:1.55}
+.checks{display:grid;gap:10px}
+.check{display:grid;grid-template-columns:18px minmax(0,1fr);align-items:start;gap:11px;padding:12px 13px;border:1px solid var(--line);border-radius:9px;background:var(--surface-soft);cursor:pointer;-webkit-app-region:no-drag}
+.check input{width:16px;height:16px;margin:2px 0 0;accent-color:var(--accent)}
+.check span{font-size:12.5px;line-height:1.45}
+.consent-note{margin-top:auto;padding-top:12px;color:var(--muted);font-size:11px}
+.status-row{display:flex;align-items:center;gap:11px;min-height:26px}
+.status-mark{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:0 0 auto}
+.status{font-size:14px;font-weight:600;line-height:1.4}
+.detail{min-height:42px;margin:10px 0 0;color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.metrics{margin:8px 0 0;color:var(--muted);font-size:11px;line-height:1.4;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.metrics[hidden]{display:none}
+.progress{display:flex;align-items:center;gap:10px;margin-top:8px}
+.progress progress{display:block;width:100%;height:6px;appearance:none;border:0;border-radius:99px;background:var(--track);overflow:hidden}
+.progress progress::-webkit-progress-bar{border-radius:99px;background:var(--track)}
+.progress progress::-webkit-progress-value{border-radius:99px;background:var(--accent)}
+.progress-value{min-width:36px;color:var(--muted);font-size:11px;text-align:right;font-variant-numeric:tabular-nums}
+.complete{margin:auto 0}
+.complete h1{margin-bottom:10px}
+.complete p{margin:0;color:var(--muted);font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.actions{display:flex;align-items:center;justify-content:flex-end;gap:9px;min-height:42px;margin-top:18px;-webkit-app-region:no-drag}
+button{min-height:44px;padding:0 15px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);font-size:12.5px;font-weight:600;cursor:pointer;touch-action:manipulation;transition:background-color .12s,border-color .12s,opacity .12s}
+button:hover:not(:disabled){border-color:var(--muted);background:var(--surface-soft)}
+button.primary{border-color:var(--accent);background:var(--accent);color:#fff}
+button.primary:hover:not(:disabled){border-color:var(--accent-hover);background:var(--accent-hover)}
+button:disabled{opacity:.42;cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:500px){.brand{height:62px;padding:0 18px}.content{padding:21px 19px 17px}h1{font-size:19px}.check{padding:10px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
+</style>
+<script defer src="../core/scripts/logo-theme.js"></script>
+</head>
+<body>
+<main class="shell">
+<header class="brand">
+<img src="../icons/dark-logo.png" alt="">
+<span class="brand-name">Anka Web</span>
+<span class="brand-version" id="version"></span>
+</header>
+<div class="content">
+<section class="view" id="consent-view" hidden>
+<h1>Anka Web'e hoş geldiniz</h1>
+<p class="intro">Devam etmeden önce aşağıdaki bilgileri okuyup onaylayın.</p>
+<div class="checks">
+<label class="check"><input type="checkbox" data-consent><span>Anka Web'i kendi sorumluluğumda kullanacağımı ve güvenli internet kullanımı kurallarına uyacağımı kabul ediyorum.</span></label>
+<label class="check"><input type="checkbox" data-consent><span>Çerezlerin, geçmişin ve site verilerinin seçilen tarayıcı profilinde saklanabileceğini anlıyorum.</span></label>
+<label class="check"><input type="checkbox" data-consent><span>Anka Web'in ve içerdiği açık kaynak bileşenlerin lisans koşullarını kabul ediyorum.</span></label>
+</div>
+<p class="consent-note">Bu onay yalnızca bu cihazdaki ilk kurulum için kaydedilir.</p>
+<footer class="actions">
+<button class="primary" id="continue" type="button" disabled>Devam Et</button>
+</footer>
+</section>
+<section class="view" id="progress-view" hidden>
+<h1 id="progress-title">Kurulum hazırlanıyor</h1>
+<div class="status-row"><span class="status-mark" aria-hidden="true"></span><span class="status" id="status">Güncellemeler denetleniyor</span></div>
+<p class="detail" id="detail"></p>
+<div class="progress" id="progress" hidden>
+<progress id="progress-bar" max="100" value="0" aria-label="Güncelleme ilerlemesi"></progress>
+<span class="progress-value" id="progress-value"></span>
+</div>
+<p class="metrics" id="download-metrics" hidden></p>
+<footer class="actions">
+<button id="retry" type="button" hidden>Yeniden Dene</button>
+<button id="later" type="button" hidden>Güncellemeyi Daha Sonra Yap</button>
+</footer>
+</section>
+<section class="view" id="complete-view" hidden>
+<div class="complete">
+<h1 id="complete-title">Kurulum tamamlandı</h1>
+<p id="complete-detail">Anka Web'i kurduğunuz için teşekkürler.</p>
+</div>
+<footer class="actions">
+<button class="primary" id="finish" type="button">Bitir</button>
+</footer>
+</section>
+</div>
+</main>
+<script>
+(function(){
+const params=new URLSearchParams(location.search);
+const consentView=document.getElementById('consent-view');
+const progressView=document.getElementById('progress-view');
+const completeView=document.getElementById('complete-view');
+const checks=Array.from(document.querySelectorAll('[data-consent]'));
+const continueButton=document.getElementById('continue');
+const status=document.getElementById('status');
+const detail=document.getElementById('detail');
+const progress=document.getElementById('progress');
+const progressBar=document.getElementById('progress-bar');
+const progressValue=document.getElementById('progress-value');
+const downloadMetrics=document.getElementById('download-metrics');
+const laterButton=document.getElementById('later');
+const retryButton=document.getElementById('retry');
+const allowDefer=params.get('defer')==='1';
+function show(view){consentView.hidden=view!==consentView;progressView.hidden=view!==progressView;completeView.hidden=view!==completeView}
+function setConsentState(){continueButton.disabled=!checks.every(check=>check.checked)}
+function formatBytes(value){
+ const bytes=Number(value);
+ if(!Number.isFinite(bytes)||bytes<0)return '0 B';
+ if(bytes<1024)return Math.round(bytes)+' B';
+ const units=['KB','MB','GB','TB'];
+ let amount=bytes/1024,index=0;
+ while(amount>=1024&&index<units.length-1){amount/=1024;index++}
+ return amount.toFixed(amount>=10?1:2)+' '+units[index];
+}
+checks.forEach(check=>check.addEventListener('change',setConsentState));
+continueButton.addEventListener('click',()=>{if(continueButton.disabled)return;show(progressView);window.ankaSplash.send('continue')});
+laterButton.addEventListener('click',()=>window.ankaSplash.send('later'));
+retryButton.addEventListener('click',()=>{retryButton.hidden=true;window.ankaSplash.send('retry')});
+document.getElementById('finish').addEventListener('click',()=>window.ankaSplash.send('finish'));
+document.getElementById('version').textContent=params.get('version')||'';
+function applyProgress(data){
+ if(!data)return;
+ if(data.version)document.getElementById('version').textContent='Sürüm '+data.version;
+ if(data.phase==='complete'){
+  document.getElementById('complete-title').textContent=data.title||'Kurulum tamamlandı';
+  document.getElementById('complete-detail').textContent=data.detail||"Anka Web'i kurduğunuz için teşekkürler.";
+  show(completeView);
+  return;
+ }
+ show(progressView);
+ document.getElementById('progress-title').textContent=data.phase==='restart'?'Güncelleme tamamlanıyor':'Kurulum hazırlanıyor';
+ const labels={check:'Güncelleme denetleniyor',prepare:'Güncelleme paketi hazırlanıyor',download:'Güncelleme paketi indiriliyor',install:'Güncelleme paketi doğrulandı',restart:'Uygulama yeniden başlatılıyor','check-error':'Güncelleme denetlenemedi'};
+ status.textContent=data.status||labels[data.phase]||'Kurulum hazırlanıyor';
+ detail.textContent=data.detail||(data.version?'Sürüm '+data.version:'');
+ const percent=Number.isFinite(data.percent)?Math.max(0,Math.min(100,data.percent)):-1;
+ const downloading=data.phase==='download';
+ progress.hidden=!downloading;
+ downloadMetrics.hidden=!downloading;
+ if(downloading){
+  if(percent>=0){progressBar.value=percent;progressValue.textContent=Math.floor(percent)+'%'}
+  else{progressBar.removeAttribute('value');progressValue.textContent=''}
+  const received=Number.isFinite(data.received)?data.received:0;
+  const total=Number.isFinite(data.total)&&data.total>0?data.total:0;
+  const speed=Number.isFinite(data.speed)&&data.speed>0?data.speed:0;
+  downloadMetrics.textContent=formatBytes(received)+(total?' / '+formatBytes(total):' indirildi')+(speed?' · '+formatBytes(speed)+'/sn':'');
+ }
+ laterButton.hidden=!allowDefer||!['prepare','download','check-error'].includes(data.phase);
+ retryButton.hidden=!allowDefer||data.phase!=='check-error';
+}
+window.ankaSplash.onProgress(applyProgress);
+if(params.get('consent')==='1')show(consentView);else show(progressView);
+})();
+</script>
+</body>
+</html>

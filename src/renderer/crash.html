@@ -8,19 +8,20 @@
 <meta name="theme-color" content="#0d0d12">
 <meta name="referrer" content="no-referrer">
 <title>Anka Web — Kurtarma</title>
+<script defer src="../core/scripts/logo-theme.js"></script>
 <style>
 :root {
   --titlebar-h: 38px;
-  --bg-base: #0d0d12;
-  --bg-titlebar: #131318;
-  --bg-card: #17171e;
-  --border: #25252f;
-  --border-hover: #3a3a48;
+  --bg-base: #111214;
+  --bg-titlebar: #17181a;
+  --bg-card: #1b1c1f;
+  --border: #303236;
+  --border-hover: #45484d;
   --text: #f4f4f5;
   --text-muted: #a1a1b0;
   --text-dim: #6b6b78;
   --accent: #e5485d;
-  --accent-hi: #f97355;
+  --accent-hi: #e5485d;
   --danger: #ef4444;
   --warning: #fbbf24;
   --success: #34d399;
@@ -81,9 +82,6 @@ body {
 .tb-btn:focus-visible { outline: 1px solid var(--accent-hi); outline-offset: -2px; }
 .tb-btn.tb-close:hover { background: #e5485d; color: #fff; }
 .tb-btn svg { display: block; pointer-events: none; }
-.tb-max .icon-restore { display: none; }
-.tb-max.is-maximized .icon-max { display: none; }
-.tb-max.is-maximized .icon-restore { display: block; }
 .content {
   min-height: 0;
   display: grid;
@@ -92,20 +90,13 @@ body {
   overflow: auto;
   position: relative;
 }
-.content::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(ellipse 80% 55% at 50% 0%, rgba(229,72,93,0.13), transparent 62%);
-  pointer-events: none;
-}
 .card {
   width: min(520px, 100%);
   padding: clamp(22px, 4vw, 38px);
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-radius: 20px;
-  box-shadow: 0 24px 60px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.02) inset;
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0,0,0,0.28);
   position: relative;
   display: grid;
   gap: clamp(14px, 2.5vh, 22px);
@@ -114,7 +105,7 @@ body {
 .mark {
   width: 56px;
   height: 56px;
-  border-radius: 16px;
+  border-radius: 12px;
   display: grid;
   place-items: center;
   background: rgba(239,68,68,0.1);
@@ -163,15 +154,15 @@ body {
 .btn-primary {
   grid-column: 1 / -1;
   border-color: transparent;
-  background: linear-gradient(135deg, var(--accent), var(--accent-hi));
+  background: var(--accent);
   color: #fff;
-  box-shadow: 0 6px 18px rgba(229,72,93,0.28);
+  box-shadow: none;
   min-height: 48px;
   font-size: 14px;
 }
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #d53b50, #ea6248);
-  box-shadow: 0 8px 24px rgba(229,72,93,0.36);
+  background: #d33d51;
+  box-shadow: none;
 }
 .btn-danger {
   border-color: rgba(239,68,68,0.35);
@@ -232,13 +223,6 @@ body[data-busy="1"] { cursor: progress; }
     <span>Anka Web</span>
   </div>
   <div class="titlebar-controls">
-    <button class="tb-btn" type="button" data-action="minimize" aria-label="Küçült" title="Küçült">
-      <svg viewBox="0 0 12 12" width="11" height="11"><rect x="2" y="5.5" width="8" height="1" fill="currentColor"/></svg>
-    </button>
-    <button class="tb-btn tb-max" type="button" data-action="maximize" aria-label="Büyüt" title="Büyüt">
-      <svg class="icon-max" viewBox="0 0 12 12" width="11" height="11"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1"/></svg>
-      <svg class="icon-restore" viewBox="0 0 12 12" width="11" height="11"><rect x="3.5" y="4.5" width="5" height="5" fill="none" stroke="currentColor" stroke-width="1"/><path d="M4.5 4.5v-2.5h5v5h-2.5" fill="none" stroke="currentColor" stroke-width="1"/></svg>
-    </button>
     <button class="tb-btn tb-close" type="button" data-action="close" aria-label="Kapat" title="Kapat">
       <svg viewBox="0 0 12 12" width="11" height="11"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
     </button>
@@ -279,7 +263,7 @@ body[data-busy="1"] { cursor: progress; }
 (() => {
   'use strict';
   const { ipcRenderer } = require('electron');
-  const ALLOWED = ['anka:crash-open-log','anka:crash-restart','anka:clear-temp-data-and-restart','window-minimize','window-maximize','window-close','is-window-maximized'];
+  const ALLOWED = ['anka:crash-open-log','anka:crash-restart','anka:clear-temp-data-and-restart','window-close'];
   const safeInvoke = (ch, ...args) => {
     if (typeof ch !== 'string' || !ALLOWED.includes(ch)) return Promise.reject(new Error('channel-not-allowed'));
     return ipcRenderer.invoke(ch, ...args);
@@ -290,7 +274,6 @@ body[data-busy="1"] { cursor: progress; }
     reset: $('reset-data'), close: $('close'),
     confirmDialog: $('confirm-dialog'), confirmCancel: $('confirm-cancel'), confirmOk: $('confirm-ok')
   };
-  const maxBtn = document.querySelector('.tb-max');
   let busy = false;
   const setStatus = (text, tone) => {
     if (!els.status) return;
@@ -303,18 +286,9 @@ body[data-busy="1"] { cursor: progress; }
     document.body.setAttribute('aria-busy', busy ? 'true' : 'false');
     [els.restart, els.openLog, els.reset, els.close].forEach((b) => { if (b) b.disabled = busy; });
   };
-  const updateMaxIcon = async () => {
-    if (!maxBtn) return;
-    try {
-      const maxed = await safeInvoke('is-window-maximized');
-      maxBtn.classList.toggle('is-maximized', maxed === true);
-    } catch (e) {}
-  };
   const handleWindowControl = async (action) => {
     try {
-      if (action === 'minimize') await safeInvoke('window-minimize');
-      else if (action === 'maximize') { await safeInvoke('window-maximize'); setTimeout(updateMaxIcon, 60); }
-      else if (action === 'close') await safeInvoke('window-close');
+      if (action === 'close') await safeInvoke('window-close');
     } catch (e) { console.error(e); }
   };
   const doRestart = async () => {
@@ -377,7 +351,6 @@ body[data-busy="1"] { cursor: progress; }
     document.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('dragover', (e) => e.preventDefault());
     document.addEventListener('drop', (e) => e.preventDefault());
-    updateMaxIcon();
   };
   wire();
   if (els.restart && typeof els.restart.focus === 'function') {

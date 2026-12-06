@@ -9,24 +9,38 @@ const net = require('net');
 const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
 const os = require('os');
-const { checkUpdates, runFirstLaunch, isSplashOpen } = require('./updater');
+const { checkUpdates, runFirstLaunch, isSplashOpen, markFirstLaunchWindowReady } = require('./updater');
 const { setupDefaultBrowser } = require('./default-browser');
 const { createSchoolManagement } = require('./school-management');
-const instance = setupDefaultBrowser({ getWindow: () => win });
+const instance = setupDefaultBrowser({ getWindow: () => isSplashOpen() ? null : win });
 if (!instance.primary) return;
 
+if (process.platform === 'win32') {
+    app.setAppUserModelId('com.wraitgame.ankaweb');
+}
+
+app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter,OptimizationHints,CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('no-pings');
+app.commandLine.appendSwitch('disable-breakpad');
+
 let win = null;
+const mainWindows = new Set();
 let schoolManagementWindow = null;
-const secondaryWindows = new Set();
+const pendingSchoolBrowserRequests = new Map();
 const crashWindows = new Set();
 let crashWindow = null;
 let tray = null;
 let appQuitting = false;
+let startupInProgress = true;
+let startupWindowPresenter = null;
+let pendingUpdateSession = null;
 let startMinimizedOnLaunch = process.argv.includes('--start-minimized');
 let uncleanShutdownDetected = false;
 const downloads = new Map();
 const tabDragTransfers = new Map();
 let runtimeSettings = {};
+let thirdPartyCookieBlockingAtLaunch = true;
 let cacheCleanupStarted = false;
 let cacheCleanupComplete = false;
 let _cachedUserDataPath = null;
@@ -38,6 +52,59 @@ let _downloadCleanupTimer = null;
 let cachedWindowBounds = null;
 let cachedWindowBoundsTime = 0;
 let previousSystemCpuSample = null;
+let quittingInProgress = false;
+
+function getPlatformIconPath() {
+    const iconName = process.platform === 'win32' ? 'logo.ico' : 'main-logo.png';
+    return path.join(app.getAppPath(), 'src', 'icons', iconName);
+}
+
+function clearRunningMarker() {
+    try {
+        fs.rmSync(getAppDataFile(RUNNING_MARKER_FILE), { force: true });
+    } catch (err) {
+        console.error('Application running marker could not be removed:', err);
+    }
+    try {
+        fs.rmSync(getAppDataFile(CRASH_RECOVERY_HANDLED_FILE), { force: true });
+    } catch (err) {
+        console.error('Crash recovery handled marker could not be removed:', err);
+    }
+}
+
+ipcMain.on('school-browser-tabs:response', (event, payload) => {
+    if (!win || win.isDestroyed() || event.sender !== win.webContents ||
+        event.senderFrame !== event.sender.mainFrame || !payload ||
+        typeof payload.requestId !== 'string') return;
+    const pending = pendingSchoolBrowserRequests.get(payload.requestId);
+    if (!pending || pending.sender !== event.sender || !payload.result ||
+        typeof payload.result.ok !== 'boolean') return;
+    pendingSchoolBrowserRequests.delete(payload.requestId);
+    clearTimeout(pending.timer);
+    pending.resolve(payload.result);
+});
+
+function requestSchoolBrowserTabs(command, payload) {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
+        return Promise.resolve({ ok: false, error: 'browser-unavailable' });
+    }
+    return new Promise((resolve) => {
+        const requestId = crypto.randomUUID();
+        const sender = win.webContents;
+        const timer = setTimeout(() => {
+            pendingSchoolBrowserRequests.delete(requestId);
+            resolve({ ok: false, error: 'browser-timeout' });
+        }, 5000);
+        pendingSchoolBrowserRequests.set(requestId, { sender, resolve, timer });
+        try {
+            sender.send('school-browser-tabs:request', { requestId, command, payload });
+        } catch (error) {
+            clearTimeout(timer);
+            pendingSchoolBrowserRequests.delete(requestId);
+            resolve({ ok: false, error: 'browser-unavailable' });
+        }
+    });
+}
 
 app.on('web-contents-created', (event, contents) => {
     contents.setMaxListeners(0);
@@ -45,6 +112,13 @@ app.on('web-contents-created', (event, contents) => {
         if (typeof contents.setBackgroundThrottling === 'function') {
             contents.setBackgroundThrottling(settingEnabled('background-tab-throttling', true));
         }
+        contents.setWindowOpenHandler(({ url }) => {
+            const host = contents.hostWebContents;
+            if (host && !host.isDestroyed()) {
+                try { host.send('open-new-tab', url); } catch (e) {}
+            }
+            return { action: 'deny' };
+        });
         contents.on('page-favicon-updated', (_event, favicons) => {
             const host = contents.hostWebContents;
             if (!host || host.isDestroyed() || !isConfigWindow(host) || !Array.isArray(favicons)) return;
@@ -62,6 +136,8 @@ const I18N_CACHE_FILE = 'anka-i18n-cache.json';
 const DRAWING_FILE = 'anka-drawing.png';
 const DEV_EXTENSIONS_FILE = 'anka-developer-extensions.json';
 const CRASH_RECOVERY_FILE = 'anka-crash-recovery.json';
+const CRASH_RECOVERY_HANDLED_FILE = 'anka-crash-recovery-handled.marker';
+const UPDATE_SESSION_FILE = 'anka-update-session.json';
 const CRASH_LOG_FILE = 'anka-crash.log';
 const RUNNING_MARKER_FILE = 'anka-running.marker';
 const DEFAULT_SCHOOL_URL = 'https://www.eba.gov.tr/';
@@ -73,8 +149,8 @@ const COMMON_PASSWORDS = new Set([
     '123456', '123456789', '12345678', 'password', 'password123',
     'qwerty', 'qwerty123', 'letmein', 'admin', 'iloveyou', 'ankara123'
 ]);
-const AD_HOSTS = /(^|\.)(doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google\.com|adnxs\.com|adsrvr\.org|taboola\.com|outbrain\.com)$/i;
-const TRACKER_HOSTS = /(^|\.)(google-analytics\.com|googletagmanager\.com|hotjar\.com|mixpanel\.com|segment\.io|scorecardresearch\.com|facebook\.net)$/i;
+const AD_HOSTS = /(^|\.)(doubleclick\.net|googlesyndication\.com|googleadservices\.com|googletagservices\.com|adservice\.google\.com|adnxs\.com|adsrvr\.org|taboola\.com|outbrain\.com|criteo\.com|criteo\.net|adroll\.com|adroll\.net|pubmatic\.com|openx\.net|rubiconproject\.com|advertising\.com|smartadserver\.com|adform\.net|amazon-adsystem\.com|casalemedia\.com|contextweb\.com|media\.net|inmobi\.com|yieldmo\.com|serving-sys\.com)$/i;
+const TRACKER_HOSTS = /(^|\.)(google-analytics\.com|googletagmanager\.com|hotjar\.com|mixpanel\.com|segment\.io|segment\.com|scorecardresearch\.com|facebook\.net|clarity\.ms|fullstory\.com|mouseflow\.com|newrelic\.com|nr-data\.net|amplitude\.com|app-measurement\.com|branch\.io|quantserve\.com|tealiumiq\.com|contentsquare\.net)$/i;
 const PRIVATE_NETWORKS = new net.BlockList();
 [
     ['0.0.0.0', 8, 'ipv4'], ['10.0.0.0', 8, 'ipv4'], ['100.64.0.0', 10, 'ipv4'],
@@ -228,23 +304,35 @@ function showCrashWindow(error) {
         crashWindow.focus();
         return;
     }
-crashWindow = new BrowserWindow({
-    width: 580,
-    height: 560,
-    minWidth: 360,
-    minHeight: 460,
-    resizable: true,
-    show: false,
-    frame: false,
-    title: 'Anka Web - Kurtarma',
-    icon: path.join(app.getAppPath(), 'src', 'icons', 'dark-logo.png'),
-    backgroundColor: '#0d0d12',
-    webPreferences: {
-        nodeIntegration: true,
-        contextIsolation: false,
-        sandbox: false
-    }
-});
+    const workArea = screen.getPrimaryDisplay().workArea;
+    const width = Math.min(560, workArea.width);
+    const height = Math.min(520, workArea.height);
+    crashWindow = new BrowserWindow({
+        x: Math.round(workArea.x + (workArea.width - width) / 2),
+        y: Math.round(workArea.y + (workArea.height - height) / 2),
+        width,
+        height,
+        minWidth: width,
+        maxWidth: width,
+        minHeight: height,
+        maxHeight: height,
+        resizable: false,
+        minimizable: false,
+        maximizable: false,
+        fullscreenable: false,
+        show: false,
+        frame: false,
+        title: 'Anka Web - Kurtarma',
+        icon: getPlatformIconPath(),
+        skipTaskbar: true,
+        backgroundColor: '#111214',
+        autoHideMenuBar: true,
+        webPreferences: {
+            nodeIntegration: true,
+            contextIsolation: false,
+            sandbox: false
+        }
+    });
     const current = crashWindow;
     const contents = current.webContents;
     crashWindows.add(contents);
@@ -264,14 +352,6 @@ crashWindow = new BrowserWindow({
     if (!logPath) console.error('Crash details may be unavailable because the log file could not be written.');
 }
 
-function watchWindowCrashes(browserWindow) {
-    if (!browserWindow || !browserWindow.webContents) return;
-    browserWindow.webContents.on('render-process-gone', (event, details) => {
-        const reason = details && details.reason ? details.reason : 'unknown';
-        showCrashWindow(new Error('Renderer process terminated: ' + reason));
-    });
-}
-
 function settingEnabled(id, fallback = false) {
     const value = runtimeSettings[id];
     return value === undefined ? fallback : value === true || value === 'true';
@@ -280,14 +360,44 @@ function settingEnabled(id, fallback = false) {
 function applyCacheSizeLimit() {
     const ses = session.defaultSession;
     if (!ses || typeof ses.setCacheSize !== 'function') return;
-    const maxMb = parseInt(runtimeSettings['cache-size-limit'] || '500', 10);
+    const requestedMb = parseInt(runtimeSettings['cache-size-limit'] || '500', 10);
+    const ramLimitMb = parseInt(runtimeSettings['ram-limit-mb'] || '4096', 10);
+    const ramBudgetMb = Number.isFinite(ramLimitMb) && ramLimitMb >= 256
+        ? Math.max(64, Math.floor(ramLimitMb * 0.1))
+        : requestedMb;
+    const maxMb = Math.min(requestedMb, ramBudgetMb);
     if (!Number.isFinite(maxMb) || maxMb < 1) return;
     ses.setCacheSize(maxMb * 1024 * 1024).catch(() => {});
 }
 
 function updateRuntimeSetting(id, value) {
     runtimeSettings[id] = value;
+    if (typeof id === 'string' && id.startsWith('feature-') && win && !win.isDestroyed()) {
+        win.webContents.send('anka-feature-change', { id, value });
+    }
+    if (id === 'feature-cookie-cleanup' && (value === true || value === 'true')) {
+        const cookiesSession = session.defaultSession;
+        if (cookiesSession && typeof cookiesSession.getAllCookies === 'function') {
+            cookiesSession.getAllCookies().then((cookies) => {
+                cookies.filter((cookie) => TRACKER_HOSTS.test(cookie.domain || '')).forEach((cookie) => {
+                    const host = String(cookie.domain || '').replace(/^\./, '');
+                    if (!host) return;
+                    const removeUrl = `https://${host}/`;
+                    cookiesSession.removeCookie(removeUrl, cookie.name).catch(() => {});
+                });
+            }).catch(() => {});
+        }
+    }
+    if (id === 'block-third-party-cookies' &&
+        (value === true || value === 'true') !== thirdPartyCookieBlockingAtLaunch &&
+        win && !win.isDestroyed()) {
+        win.webContents.send('settings-error', 'Üçüncü taraf çerez ayarı uygulamanın yeniden başlatılmasından sonra etkinleşir.');
+    }
     if (id === 'cache-size-limit') applyCacheSizeLimit();
+    if (id === 'ram-limit-mb') {
+        const limitMb = parseInt(value, 10);
+        if (Number.isFinite(limitMb) && limitMb >= 256) applyCacheSizeLimit();
+    }
     if (id === 'background-tab-throttling') applyBackgroundTabThrottling();
     if (id === 'tray-in-background') {
         if (value === true || value === 'true') createTray();
@@ -412,6 +522,47 @@ function readCrashRecoveryWindows() {
     }
 }
 
+function readUpdateSession() {
+    const file = getAppDataFile(UPDATE_SESSION_FILE);
+    try {
+        const stat = fs.statSync(file);
+        if (!stat.isFile() || stat.size > 256 * 1024) return null;
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (!data || !Array.isArray(data.tabs)) return null;
+        const tabs = data.tabs.slice(0, 30).map((tab) => {
+            if (!tab || typeof tab.url !== 'string' || tab.url.length > 8192) return null;
+            try {
+                const url = new URL(tab.url);
+                if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+                url.username = '';
+                url.password = '';
+                return { url: url.href, group: typeof tab.group === 'string' ? tab.group.slice(0, 32) : '' };
+            } catch (err) {
+                return null;
+            }
+        }).filter(Boolean);
+        if (!tabs.length) return null;
+        return {
+            profileId: typeof data.profileId === 'string' && /^[a-z0-9_-]{1,48}$/i.test(data.profileId)
+                ? data.profileId
+                : 'default',
+            tabs: tabs,
+            active: Math.max(0, Math.min(Number.isInteger(data.active) ? data.active : 0, tabs.length - 1))
+        };
+    } catch (err) {
+        if (err.code !== 'ENOENT') console.error('Update session could not be read:', err);
+        return null;
+    }
+}
+
+function removeUpdateSession() {
+    try {
+        fs.rmSync(getAppDataFile(UPDATE_SESSION_FILE), { force: true });
+    } catch (err) {
+        console.error('Update session could not be removed:', err);
+    }
+}
+
 function writeCrashRecoveryWindows(windows) {
     const file = getAppDataFile(CRASH_RECOVERY_FILE);
     const temporary = `${file}.${process.pid}.tmp`;
@@ -439,7 +590,8 @@ function saveCrashRecoveryWindow(event, payload) {
     try {
         const url = new URL(event.sender.getURL());
         if (Number(url.searchParams.get('windowId')) !== payload.windowId) return;
-        const profileId = url.searchParams.get('profile') || 'default';
+        const requestedProfileId = url.searchParams.get('profile') || 'default';
+        const profileId = /^[a-z0-9_-]{1,48}$/i.test(requestedProfileId) ? requestedProfileId : 'default';
         const tabs = payload.tabs.map((tab) => {
             if (!tab || typeof tab.url !== 'string' || tab.url.length > 8192) return null;
             try {
@@ -450,10 +602,12 @@ function saveCrashRecoveryWindow(event, payload) {
             }
             return { url: tab.url, group: typeof tab.group === 'string' ? tab.group.slice(0, 32) : '' };
         }).filter(Boolean);
-        const windows = readCrashRecoveryWindows().filter((entry) => entry.windowId !== payload.windowId);
+        const windows = readCrashRecoveryWindows().filter((entry) =>
+            entry.windowId !== payload.windowId && entry.profileId !== profileId
+        );
         windows.push({
             windowId: payload.windowId,
-            profileId: /^[a-z0-9_-]{1,48}$/i.test(profileId) ? profileId : 'default',
+            profileId,
             tabs,
             active: Math.max(0, Math.min(Number.isInteger(payload.active) ? payload.active : 0, Math.max(0, tabs.length - 1))),
             updatedAt: Date.now()
@@ -674,34 +828,45 @@ function translateGoogle(text, source, target) {
     });
 }
 
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
-    app.quit();
-} else {
-    app.on('second-instance', () => {
-        if (win && !win.isDestroyed()) {
-            if (win.isMinimized()) win.restore();
-            win.show();
-            win.focus();
-        }
-    });
-}
-
 function applyPerformanceFlags() {
     const startupSettings = readAppState().settings || {};
-    if (startupSettings['hw-accel'] === false || startupSettings['hw-accel'] === 'false' ||
-        startupSettings['gpu-render'] === false || startupSettings['gpu-render'] === 'false') {
+    thirdPartyCookieBlockingAtLaunch =
+        startupSettings['block-third-party-cookies'] !== false &&
+        startupSettings['block-third-party-cookies'] !== 'false';
+    if (thirdPartyCookieBlockingAtLaunch) app.commandLine.appendSwitch('disable-third-party-cookies');
+    const hardwareAccelerationOverride =
+        startupSettings['hardware-acceleration-override'] === true ||
+        startupSettings['hardware-acceleration-override'] === 'true';
+    const hardwareAccelerationEnabled =
+        hardwareAccelerationOverride ||
+        (startupSettings['hw-accel'] === undefined ||
+            startupSettings['hw-accel'] === true || startupSettings['hw-accel'] === 'true');
+    if (hardwareAccelerationEnabled) {
+        if (hardwareAccelerationOverride) app.commandLine.appendSwitch('ignore-gpu-blocklist');
+    } else {
         app.disableHardwareAcceleration();
+        app.commandLine.appendSwitch('disable-gpu');
     }
-    if (startupSettings['hardware-acceleration-override'] === true || startupSettings['hardware-acceleration-override'] === 'true') {
-        app.commandLine.appendSwitch('ignore-gpu-blocklist');
-    }
+    app.commandLine.appendSwitch('disable-dev-shm-usage');
     app.commandLine.appendSwitch('log-level', '3');
     app.commandLine.appendSwitch('enable-pointer-events');
     const chromiumFeatures = [];
-    if (startupSettings['preload-pages'] !== false && startupSettings['preload-pages'] !== 'false') chromiumFeatures.push('Prerender2');
-    if (startupSettings['memory-saver'] === true || startupSettings['memory-saver'] === 'true') chromiumFeatures.push('MemoryPressureBasedOptimization');
+    const lowMemoryLimit = (process.platform === 'linux' ? 8 : 6) * 1024 * 1024 * 1024;
+    const lowMemoryDevice = os.totalmem() <= lowMemoryLimit || os.cpus().length <= 4;
+    const preloadSetting = startupSettings['preload-pages'];
+    const memorySaverSetting = startupSettings['memory-saver'];
+    if ((preloadSetting === undefined ? !lowMemoryDevice : preloadSetting === true || preloadSetting === 'true')) {
+        chromiumFeatures.push('Prerender2');
+    }
+    if ((memorySaverSetting === undefined ? lowMemoryDevice : memorySaverSetting === true || memorySaverSetting === 'true')) {
+        chromiumFeatures.push('MemoryPressureBasedOptimization');
+    }
     if (chromiumFeatures.length) app.commandLine.appendSwitch('enable-features', chromiumFeatures.join(','));
+    const ramLimit = parseInt(startupSettings['ram-limit-mb'] || '4096', 10);
+    const jsFlags = [
+        `--max-old-space-size=${Number.isFinite(ramLimit) && ramLimit >= 256 ? Math.min(1024, Math.max(128, Math.floor(ramLimit * 0.25))) : 1024}`
+    ];
+    app.commandLine.appendSwitch('js-flags', jsFlags.join(' '));
     if (process.platform === 'linux') {
         app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
     } else if (process.platform === 'win32') {
@@ -711,23 +876,20 @@ function applyPerformanceFlags() {
 
 applyPerformanceFlags();
 
-function createWindow() {
-    if (win && !win.isDestroyed()) {
-        if (win.isMinimized()) win.restore();
-        win.show();
-        win.focus();
-        return;
-    }
-
+function createWindow(options = {}) {
+    const isPrimaryWindow = !win || win.isDestroyed();
+    const profileId = typeof options.profileId === 'string' &&
+        /^[a-z0-9_-]{1,48}$/i.test(options.profileId) ? options.profileId : 'default';
+    const incognito = options.incognito === true;
     const primaryDisplay = screen.getPrimaryDisplay();
     const { x, y, width, height } = primaryDisplay.workArea;
     const isMac = process.platform === 'darwin';
     const startupSettings = readAppState().settings || {};
     const startFullscreen = startupSettings['start-fullscreen'] === true || startupSettings['start-fullscreen'] === 'true';
-    const startMinimized = startMinimizedOnLaunch && settingEnabled('tray-in-background');
-    startMinimizedOnLaunch = false;
+    const startMinimized = isPrimaryWindow && startMinimizedOnLaunch && settingEnabled('tray-in-background');
+    if (isPrimaryWindow) startMinimizedOnLaunch = false;
 
-    win = new BrowserWindow({
+    const createdWindow = new BrowserWindow({
         width,
         height,
         x,
@@ -738,7 +900,8 @@ function createWindow() {
         transparent: process.platform !== 'linux',
         backgroundColor: '#00000000',
         titleBarStyle: isMac ? 'hiddenInset' : 'default',
-        icon: path.join(app.getAppPath(), 'src', 'icons', 'dark-logo.png'),
+        icon: getPlatformIconPath(),
+        show: false,
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
@@ -752,77 +915,135 @@ function createWindow() {
             offscreen: false
         }
     });
-    watchWindowCrashes(win);
-
+    if (isPrimaryWindow) win = createdWindow;
+    mainWindows.add(createdWindow);
     const indexPath = path.join(app.getAppPath(), 'src/renderer/index.html');
     const indexUrl = new URL(pathToFileURL(indexPath).href);
-    indexUrl.searchParams.set('windowId', String(win.id));
-    if (uncleanShutdownDetected) indexUrl.searchParams.set('recovery', '1');
-    win.loadURL(indexUrl.href).catch((mainErr) => {
+    indexUrl.searchParams.set('windowId', String(createdWindow.id));
+    if (profileId !== 'default' && !incognito) indexUrl.searchParams.set('profile', profileId);
+    if (incognito) indexUrl.searchParams.set('incognito', '1');
+    if (isPrimaryWindow && pendingUpdateSession) indexUrl.searchParams.set('recoveryRestore', '1');
+    const lowMemoryLimit = (process.platform === 'linux' ? 8 : 6) * 1024 * 1024 * 1024;
+    if (os.totalmem() <= lowMemoryLimit || os.cpus().length <= 4) {
+        indexUrl.searchParams.set('lowEnd', '1');
+    }
+    if (isPrimaryWindow && uncleanShutdownDetected && !incognito) {
+        indexUrl.searchParams.set('recovery', '1');
+        uncleanShutdownDetected = false;
+    }
+    createdWindow.loadURL(indexUrl.href).catch((mainErr) => {
         if (mainErr && mainErr.code !== 'ERR_ABORTED') console.error(mainErr);
     });
 
-    win.once('ready-to-show', () => {
-        if (win && !win.isDestroyed()) {
-            if (startMinimized) win.hide();
-            else {
-                win.show();
-                win.focus();
-            }
-            if (startFullscreen) win.setFullScreen(true);
-            else win.maximize();
-            if (typeof checkUpdates === 'function') checkUpdates(win);
+    let presented = false;
+    const presentWindow = () => {
+        if (presented || createdWindow.isDestroyed()) return;
+        presented = true;
+        if (startFullscreen && isPrimaryWindow) createdWindow.setFullScreen(true);
+        else if (!startMinimized) createdWindow.maximize();
+        if (startMinimized) createdWindow.hide();
+        else {
+            createdWindow.show();
+            createdWindow.focus();
         }
+        if (isPrimaryWindow && typeof checkUpdates === 'function') {
+            try { checkUpdates(createdWindow); } catch (e) {}
+        }
+    };
+
+    createdWindow.once('ready-to-show', () => {
+        if (createdWindow.isDestroyed()) return;
+        if (isPrimaryWindow) markFirstLaunchWindowReady();
+        if (isSplashOpen()) {
+            if (isPrimaryWindow) startupWindowPresenter = presentWindow;
+            return;
+        }
+        presentWindow();
     });
 
-    win.webContents.on('did-finish-load', () => {
-        win.webContents.executeJavaScript(`
+    createdWindow.webContents.on('did-finish-load', () => {
+        if (createdWindow.isDestroyed() || createdWindow.webContents.isDestroyed()) return;
+        if (isPrimaryWindow && pendingUpdateSession) {
+            const snapshot = pendingUpdateSession;
+            const payload = JSON.stringify(snapshot);
+            createdWindow.webContents.executeJavaScript(
+                '(() => { const restored = typeof window.ankaRestoreSessionSnapshot === "function" && window.ankaRestoreSessionSnapshot(' +
+                    payload +
+                    '); if (!restored && typeof window.ankaOpenInitialTabs === "function") window.ankaOpenInitialTabs(); return restored; })()'
+            ).then(() => {
+                if (pendingUpdateSession === snapshot) pendingUpdateSession = null;
+                removeUpdateSession();
+            }).catch((err) => {
+                console.error('Update session could not be restored:', err);
+            });
+        }
+        createdWindow.webContents.executeJavaScript(`
             console.log("%cDİKKAT!", "color: red; font-size: 30px; font-weight: bold;");
             console.log("%cGÜVENLİK UYARISI: Buraya kod yapıştırmayın. Tanımadığınız kodlar hesap şifrelerinizi ve özel verilerinizi çalabilir.", "color: orange; font-size: 14px; font-weight: bold;");
         `).catch(() => {});
     });
 
-    win.on('maximize', () => {
-        cachedWindowBounds = null;
-        if (win && !win.isDestroyed()) win.webContents.send('window-state-change', 'maximized');
+    createdWindow.on('maximize', () => {
+        if (createdWindow === win) cachedWindowBounds = null;
+        if (!createdWindow.isDestroyed()) createdWindow.webContents.send('window-state-change', 'maximized');
     });
 
-    win.on('unmaximize', () => {
-        cachedWindowBounds = null;
-        if (win && !win.isDestroyed()) win.webContents.send('window-state-change', 'restored');
+    createdWindow.on('unmaximize', () => {
+        if (createdWindow === win) cachedWindowBounds = null;
+        if (!createdWindow.isDestroyed()) createdWindow.webContents.send('window-state-change', 'restored');
     });
 
-    win.on('resize', () => { cachedWindowBounds = null; });
-    win.on('move', () => { cachedWindowBounds = null; });
+    createdWindow.on('resize', () => { if (createdWindow === win) cachedWindowBounds = null; });
+    createdWindow.on('move', () => { if (createdWindow === win) cachedWindowBounds = null; });
 
-    win.on('close', (event) => {
-        if (!appQuitting && tray && settingEnabled('tray-in-background')) {
+    createdWindow.on('close', (event) => {
+        if (createdWindow === win && !appQuitting && tray && settingEnabled('tray-in-background')) {
             event.preventDefault();
-            win.hide();
+            createdWindow.hide();
         }
     });
 
-    win.on('enter-full-screen', () => {
-        if (win && !win.isDestroyed()) win.webContents.send('window-fullscreen-change', true);
+    createdWindow.on('enter-full-screen', () => {
+        if (!createdWindow.isDestroyed()) createdWindow.webContents.send('window-fullscreen-change', true);
     });
 
-    win.on('leave-full-screen', () => {
-        if (win && !win.isDestroyed()) win.webContents.send('window-fullscreen-change', false);
+    createdWindow.on('leave-full-screen', () => {
+        if (!createdWindow.isDestroyed()) createdWindow.webContents.send('window-fullscreen-change', false);
     });
 
-    win.on('closed', () => {
-        forgetCrashRecoveryWindow(win.id);
-        win = null;
-        cachedWindowBounds = null;
-        if (process.platform !== 'darwin' && !tray) app.quit();
+    const closingWindow = createdWindow;
+    const closingWindowId = closingWindow.id;
+    const closedContents = closingWindow.webContents;
+    closingWindow.on('closed', () => {
+        mainWindows.delete(closingWindow);
+        if (closedContents) {
+            for (const [requestId, pending] of pendingSchoolBrowserRequests) {
+                if (pending.sender !== closedContents) continue;
+                clearTimeout(pending.timer);
+                pendingSchoolBrowserRequests.delete(requestId);
+                pending.resolve({ ok: false, error: 'browser-unavailable' });
+            }
+        }
+        try {
+            forgetCrashRecoveryWindow(closingWindowId);
+        } catch (e) {}
+
+        if (win === closingWindow) {
+            win = Array.from(mainWindows).find((candidate) => !candidate.isDestroyed()) || null;
+            cachedWindowBounds = null;
+        }
+        if (mainWindows.size === 0 && BrowserWindow.getAllWindows().length === 0 &&
+            process.platform !== 'darwin' && !tray) app.quit();
     });
 
-    win.webContents.setWindowOpenHandler(({ url }) => {
-        if (win && !win.isDestroyed()) win.webContents.send('open-new-tab', url);
+    createdWindow.webContents.setWindowOpenHandler(({ url }) => {
+        if (!createdWindow.isDestroyed() && !createdWindow.webContents.isDestroyed()) {
+            createdWindow.webContents.send('open-new-tab', url);
+        }
         return { action: 'deny' };
     });
 
-    win.webContents.on('will-navigate', (event, url) => {
+    createdWindow.webContents.on('will-navigate', (event, url) => {
         try {
             const parsed = new URL(url);
             if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' && parsed.protocol !== 'file:') {
@@ -830,6 +1051,18 @@ function createWindow() {
             }
         } catch (e) {}
     });
+
+    return createdWindow;
+}
+
+function showWindow() {
+    if (win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore();
+        if (!win.isVisible()) win.show();
+        win.focus();
+        return win;
+    }
+    return createWindow();
 }
 
 function sanitizeDownloadItem(item) {
@@ -927,6 +1160,20 @@ function setupDownloadManager() {
     if (_downloadCleanupTimer) clearInterval(_downloadCleanupTimer);
     _downloadCleanupTimer = setInterval(cleanupOldDownloads, 5 * 60 * 1000);
     if (typeof _downloadCleanupTimer.unref === 'function') _downloadCleanupTimer.unref();
+}
+
+function getAvailableMemoryBytes() {
+    if (process.platform === 'linux') {
+        try {
+            const memoryInfo = fs.readFileSync('/proc/meminfo', 'utf8');
+            const match = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(memoryInfo);
+            if (match) return Number(match[1]) * 1024;
+            console.error('Linux MemAvailable değeri okunamadı; serbest bellek tahmini kullanılacak.');
+        } catch (error) {
+            console.error('Linux bellek bilgisi okunamadı:', error);
+        }
+    }
+    return os.freemem();
 }
 
 function setupSessionHandlers() {
@@ -1063,77 +1310,172 @@ async function loadSavedDeveloperExtensions() {
     }
 }
 
-function createSecondaryWindow(options = {}) {
-    const profileId = typeof options.profileId === 'string' && /^[a-z0-9_-]{1,48}$/i.test(options.profileId)
-        ? options.profileId
-        : 'default';
-    const incognito = options.incognito === true;
-    const primaryDisplay = screen.getPrimaryDisplay();
-    const { x, y, width, height } = primaryDisplay.workArea;
-    const isMac = process.platform === 'darwin';
-    const secondary = new BrowserWindow({
-        width,
-        height,
-        x,
-        y,
-        minWidth: 760,
-        minHeight: 480,
-        frame: false,
-        transparent: process.platform !== 'linux',
-        backgroundColor: '#00000000',
-        titleBarStyle: isMac ? 'hiddenInset' : 'default',
-        icon: path.join(app.getAppPath(), 'src', 'icons', 'dark-logo.png'),
+function createTray() {
+    if (tray) return;
+    try {
+        const iconPath = getPlatformIconPath();
+        let icon = nativeImage.createFromPath(iconPath);
+        if (icon.isEmpty() && process.platform === 'linux') {
+            icon = nativeImage.createFromBuffer(Buffer.from(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+                'base64'
+            ));
+        }
+        tray = new Tray(icon);
+        const menu = Menu.buildFromTemplate([
+            {
+                label: 'Anka Web\'i Aç',
+                click: () => {
+                    if (win && !win.isDestroyed()) {
+                        if (win.isMinimized()) win.restore();
+                        win.show();
+                        win.focus();
+                    }
+                }
+            },
+            {
+                label: 'Yeni Sekme',
+                click: () => {
+                    if (win && !win.isDestroyed()) {
+                        if (win.isMinimized()) win.restore();
+                        win.show();
+                        win.focus();
+                        win.webContents.send('launch-command', 'tab');
+                    }
+                }
+            },
+            {
+                label: 'Yeni Gizli Sekme',
+                click: () => {
+                    if (win && !win.isDestroyed()) {
+                        if (win.isMinimized()) win.restore();
+                        win.show();
+                        win.focus();
+                        win.webContents.send('launch-command', 'incognito-tab');
+                    }
+                }
+            },
+            { type: 'separator' },
+            {
+                label: 'Çıkış',
+                click: () => {
+                    appQuitting = true;
+                    app.quit();
+                }
+            }
+        ]);
+        tray.setToolTip('Anka Web');
+        tray.setContextMenu(menu);
+        tray.on('click', () => {
+            if (win && !win.isDestroyed()) {
+                if (win.isVisible() && !win.isMinimized()) win.hide();
+                else {
+                    if (win.isMinimized()) win.restore();
+                    win.show();
+                    win.focus();
+                }
+            }
+        });
+        tray.on('double-click', () => {
+            if (win && !win.isDestroyed()) {
+                if (win.isMinimized()) win.restore();
+                win.show();
+                win.focus();
+            }
+        });
+    } catch (err) {
+        console.error('Tray oluşturulamadı:', err);
+        tray = null;
+    }
+}
+
+function destroyTray() {
+    if (!tray) return;
+    try { tray.destroy(); } catch (err) {}
+    tray = null;
+}
+
+function applyStartupOnLogin(enabled) {
+    try {
+        if (process.platform === 'win32' || process.platform === 'darwin') {
+            app.setLoginItemSettings({
+                openAtLogin: enabled,
+                openAsHidden: enabled,
+                args: ['--start-minimized']
+            });
+            return { ok: true };
+        }
+        if (process.platform === 'linux') {
+            const home = app.getPath('home');
+            const autostartDir = path.join(process.env.XDG_CONFIG_HOME && path.isAbsolute(process.env.XDG_CONFIG_HOME)
+                ? process.env.XDG_CONFIG_HOME
+                : path.join(home, '.config'), 'autostart');
+            const desktopFile = path.join(autostartDir, 'anka-web.desktop');
+            if (enabled) {
+                fs.mkdirSync(autostartDir, { recursive: true });
+                const exec = process.env.APPIMAGE && path.isAbsolute(process.env.APPIMAGE) && fs.existsSync(process.env.APPIMAGE)
+                    ? process.env.APPIMAGE
+                    : process.execPath;
+                const content = [
+                    '[Desktop Entry]',
+                    'Type=Application',
+                    'Name=Anka Web',
+                    `Exec=${exec} --start-minimized`,
+                    'Terminal=false',
+                    'X-GNOME-Autostart-enabled=true',
+                    'Hidden=false',
+                    ''
+                ].join('\n');
+                fs.writeFileSync(desktopFile, content, { mode: 0o644 });
+            } else {
+                try { fs.rmSync(desktopFile, { force: true }); } catch (e) {}
+            }
+            return { ok: true };
+        }
+        return { ok: false, error: 'Otomatik başlatma bu platformda desteklenmiyor.' };
+    } catch (err) {
+        console.error('Otomatik başlatma ayarlanamadı:', err);
+        return { ok: false, error: err.message || 'Otomatik başlatma ayarlanamadı.' };
+    }
+}
+
+async function openSchoolManagementWindow(parent) {
+    if (schoolManagementWindow && !schoolManagementWindow.isDestroyed()) {
+        if (schoolManagementWindow.isMinimized()) schoolManagementWindow.restore();
+        schoolManagementWindow.show();
+        schoolManagementWindow.focus();
+        return schoolManagementWindow;
+    }
+    schoolManagementWindow = new BrowserWindow({
+        width: 1100,
+        height: 760,
+        minWidth: 800,
+        minHeight: 600,
+        parent: parent && !parent.isDestroyed() ? parent : undefined,
+        modal: false,
+        show: false,
+        autoHideMenuBar: true,
+        backgroundColor: '#0d0d12',
+        title: 'Anka Web - Okul Yönetimi',
+        icon: getPlatformIconPath(),
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
-            webSecurity: true,
-            webviewTag: true,
-            nodeIntegrationInSubFrames: false,
             sandbox: false,
-            backgroundThrottling: true,
-            allowRunningInsecureContent: false,
-            spellcheck: false,
-            offscreen: false
+            spellcheck: false
         }
     });
-    watchWindowCrashes(secondary);
-    secondaryWindows.add(secondary);
-    const indexUrl = new URL(pathToFileURL(path.join(app.getAppPath(), 'src', 'renderer', 'index.html')).href);
-    indexUrl.searchParams.set('profile', incognito ? 'default' : profileId);
-    indexUrl.searchParams.set('windowId', String(secondary.id));
-    if (incognito) indexUrl.searchParams.set('incognito', '1');
-    if (options.recoveryRestore === true) indexUrl.searchParams.set('recoveryRestore', '1');
-    secondary.loadURL(indexUrl.href).catch((err) => {
-        if (err && err.code !== 'ERR_ABORTED') console.error('Yeni pencere yüklenemedi:', err);
-    });
-    secondary.once('ready-to-show', () => {
-        if (!secondary.isDestroyed()) {
-            secondary.show();
-            secondary.maximize();
-            secondary.focus();
+    schoolManagementWindow.setMenu(null);
+    schoolManagementWindow.once('ready-to-show', () => {
+        if (schoolManagementWindow && !schoolManagementWindow.isDestroyed()) {
+            schoolManagementWindow.show();
+            schoolManagementWindow.focus();
         }
     });
-    secondary.on('maximize', () => {
-        if (!secondary.isDestroyed()) secondary.webContents.send('window-state-change', 'maximized');
-    });
-    secondary.on('unmaximize', () => {
-        if (!secondary.isDestroyed()) secondary.webContents.send('window-state-change', 'restored');
-    });
-    secondary.on('enter-full-screen', () => {
-        if (!secondary.isDestroyed()) secondary.webContents.send('window-fullscreen-change', true);
-    });
-    secondary.on('leave-full-screen', () => {
-        if (!secondary.isDestroyed()) secondary.webContents.send('window-fullscreen-change', false);
-    });
-    secondary.webContents.setWindowOpenHandler(({ url }) => {
-        if (!secondary.isDestroyed()) secondary.webContents.send('open-new-tab', url);
-        return { action: 'deny' };
-    });
-    secondary.on('closed', () => {
-        forgetCrashRecoveryWindow(secondary.id);
-        secondaryWindows.delete(secondary);
-    });
-    return secondary;
+    schoolManagementWindow.on('closed', () => { schoolManagementWindow = null; });
+    const filePath = path.join(app.getAppPath(), 'src/renderer/school-management.html');
+    await schoolManagementWindow.loadFile(filePath);
+    return schoolManagementWindow;
 }
 
 function registerDefaultBrowserHandlers() {
@@ -1272,10 +1614,7 @@ function registerDefaultBrowserHandlers() {
             try {
                 const memory = metricsByPid.get(contents.getOSProcessId());
                 if (!memory) return null;
-                return {
-                    id: contents.id,
-                    memory
-                };
+                return { id: contents.id, memory };
             } catch (err) {
                 return null;
             }
@@ -1311,13 +1650,32 @@ function registerDefaultBrowserHandlers() {
         if (!event.sender || event.sender.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
             return { ok: false, error: 'not-authorized' };
         }
+        let senderUrl;
         try {
-            const secondary = createSecondaryWindow(options);
-            return { ok: true, id: secondary.id };
+            senderUrl = new URL(event.sender.getURL());
         } catch (err) {
-            console.error('Yeni tarayıcı penceresi açılamadı:', err);
-            return { ok: false, error: 'window-create-failed' };
+            return { ok: false, error: 'not-authorized' };
         }
+        if (senderUrl.protocol !== 'file:' ||
+            !senderUrl.pathname.endsWith('/src/renderer/index.html') ||
+            event.sender.getType() === 'webview' ||
+            (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options)))) {
+            return { ok: false, error: 'not-authorized' };
+        }
+        const requestedProfileId = options && options.profileId !== undefined
+            ? options.profileId
+            : senderUrl.searchParams.get('profile') || 'default';
+        if (typeof requestedProfileId !== 'string' || !/^[a-z0-9_-]{1,48}$/i.test(requestedProfileId)) {
+            return { ok: false, error: 'invalid-profile' };
+        }
+        const target = createWindow({
+            profileId: requestedProfileId,
+            incognito: !!(options && options.incognito === true)
+        });
+        if (!target || target.isDestroyed() || target.webContents.isDestroyed()) {
+            return { ok: false, error: 'window-unavailable' };
+        }
+        return { ok: true, id: target.id };
     });
     ipcMain.on('crash-recovery:save-window', saveCrashRecoveryWindow);
     ipcMain.on('crash-recovery:forget-window', (event, windowId) => {
@@ -1325,7 +1683,8 @@ function registerDefaultBrowserHandlers() {
         try {
             const url = new URL(event.sender.getURL());
             if (Number(url.searchParams.get('windowId')) !== windowId) return;
-            const profileId = url.searchParams.get('profile') || 'default';
+            const requestedProfileId = url.searchParams.get('profile') || 'default';
+            const profileId = /^[a-z0-9_-]{1,48}$/i.test(requestedProfileId) ? requestedProfileId : 'default';
             const windows = readCrashRecoveryWindows().filter((entry) => entry.profileId !== profileId);
             writeCrashRecoveryWindows(windows);
         } catch (err) {
@@ -1343,23 +1702,40 @@ function registerDefaultBrowserHandlers() {
             if (!windows.length) return { ok: true, primary: null, windows: 0 };
             const defaultIndex = windows.findIndex((entry) => entry.profileId === 'default');
             const primary = windows.splice(defaultIndex >= 0 ? defaultIndex : 0, 1)[0];
-            for (const snapshot of windows) {
-                const secondary = createSecondaryWindow({
-                    profileId: snapshot.profileId,
-                    recoveryRestore: true
-                });
-                secondary.webContents.once('did-finish-load', () => {
-                    if (!secondary.isDestroyed()) secondary.webContents.send('restore-session-tabs', snapshot);
-                });
-            }
-            return { ok: true, primary, windows: windows.length + 1 };
+            const sameProfile = windows.filter((snapshot) => snapshot.profileId === primary.profileId);
+            primary.tabs = primary.tabs.concat(...sameProfile.map((snapshot) => snapshot.tabs)).slice(0, 30);
+            const skippedProfiles = new Set(windows
+                .filter((snapshot) => snapshot.profileId !== primary.profileId)
+                .map((snapshot) => snapshot.profileId)).size;
+            return { ok: true, primary, windows: 1, skippedProfiles };
         } catch (err) {
             console.error('Crash recovery could not be restored:', err);
             return { ok: false, error: 'restore-failed' };
         }
     });
-    const isPasswordManagerRequest = (event) => !!win && !win.isDestroyed() &&
-        event.sender === win.webContents && (!event.senderFrame || event.senderFrame === win.webContents.mainFrame);
+    ipcMain.handle('crash-recovery:dismiss', (event) => {
+        if (!isConfigWindow(event.sender) || !event.senderFrame ||
+            event.senderFrame !== event.sender.mainFrame) return { ok: false, error: 'not-authorized' };
+        try {
+            const url = new URL(event.sender.getURL());
+            if (url.searchParams.get('recovery') !== '1' || url.searchParams.get('incognito') === '1') {
+                return { ok: false, error: 'not-authorized' };
+            }
+            fs.mkdirSync(getUserDataPath(), { recursive: true });
+            fs.writeFileSync(getAppDataFile(CRASH_RECOVERY_HANDLED_FILE), String(Date.now()), {
+                encoding: 'utf8',
+                mode: 0o600
+            });
+            uncleanShutdownDetected = false;
+            return { ok: true };
+        } catch (err) {
+            console.error('Crash recovery choice could not be saved:', err);
+            return { ok: false, error: 'dismiss-failed' };
+        }
+    });
+    const isPasswordManagerRequest = (event) => isConfigWindow(event.sender) &&
+        mainWindows.has(BrowserWindow.fromWebContents(event.sender)) &&
+        (!event.senderFrame || event.senderFrame === event.sender.mainFrame);
     const passwordEntryId = (entry) => crypto.createHash('sha256')
         .update(entry.origin + '\0' + entry.username)
         .digest('hex');
@@ -1386,7 +1762,6 @@ function registerDefaultBrowserHandlers() {
 
     ipcMain.handle('developer-packs:install', async (event) => {
         if (!isPasswordManagerRequest(event)) return { ok: false, error: 'not-authorized' };
-        if (process.platform !== 'win32' && process.platform !== 'linux') return { ok: false, error: 'unsupported-platform' };
         const selected = await dialog.showOpenDialog(win, {
             title: 'Geliştirici paketi klasörünü seç',
             properties: ['openDirectory']
@@ -1705,13 +2080,24 @@ function registerDefaultBrowserHandlers() {
             _stateCache = null;
             _schoolCache = null;
             i18nCachePending = null;
+            pendingUpdateSession = null;
             if (i18nCacheTimer) { clearTimeout(i18nCacheTimer); i18nCacheTimer = 0; }
-            for (const file of [SETTINGS_FILE, SCHOOL_CONFIG_FILE, DRAWING_FILE, I18N_CACHE_FILE, CRASH_RECOVERY_FILE]) {
+            for (const file of [
+                SETTINGS_FILE, SCHOOL_CONFIG_FILE, DRAWING_FILE, I18N_CACHE_FILE,
+                CRASH_RECOVERY_FILE, CRASH_RECOVERY_HANDLED_FILE, RUNNING_MARKER_FILE,
+                UPDATE_SESSION_FILE
+            ]) {
                 try { fs.rmSync(getAppDataFile(file), { force: true }); } catch (e) {}
             }
             if (win && !win.isDestroyed()) {
                 await win.webContents.executeJavaScript('localStorage.clear(); sessionStorage.clear();').catch(() => {});
             }
+            uncleanShutdownDetected = false;
+            fs.mkdirSync(getUserDataPath(), { recursive: true });
+            fs.writeFileSync(getAppDataFile(RUNNING_MARKER_FILE), String(process.pid), {
+                encoding: 'utf8',
+                mode: 0o600
+            });
             return { ok: true };
         } catch (err) {
             return { ok: false, error: 'Uygulama verileri tamamen temizlenemedi.' };
@@ -1745,9 +2131,10 @@ function registerDefaultBrowserHandlers() {
     });
 
     ipcMain.handle('get-memory-pressure', (event) => {
-        if (!win || event.sender !== win.webContents) return null;
+        if (!isBrowserWindowContents(event.sender) ||
+            (event.senderFrame && event.senderFrame !== event.sender.mainFrame)) return null;
         const totalBytes = os.totalmem();
-        return { totalBytes, freeBytes: os.freemem() };
+        return { totalBytes, freeBytes: getAvailableMemoryBytes() };
     });
 
     ipcMain.handle('get-system-performance', (event) => {
@@ -1770,7 +2157,7 @@ function registerDefaultBrowserHandlers() {
 
     ipcMain.on('devtools-toggle', (event) => {
         const owner = getSenderWindow(event);
-        if (!owner || owner.isDestroyed() || !settingEnabled('dev-tools-shortcut', true)) return;
+        if (!owner || owner.isDestroyed() || !settingEnabled('dev-tools-shortcut', false)) return;
         try {
             if (owner.webContents.isDevToolsOpened()) owner.webContents.closeDevTools();
             else owner.webContents.openDevTools({ mode: 'detach' });
@@ -1790,7 +2177,7 @@ function registerDefaultBrowserHandlers() {
         const host = guest && !guest.isDestroyed() ? guest.hostWebContents : null;
         if (!guest || guest.isDestroyed() || guest.getType() !== 'webview' ||
             !host || host.id !== event.sender.id ||
-            !settingEnabled('dev-tools-shortcut', true)) {
+            !settingEnabled('dev-tools-shortcut', false)) {
             return { ok: false, error: 'webview-not-found' };
         }
         try {
@@ -1818,6 +2205,49 @@ function registerDefaultBrowserHandlers() {
                 guest.print({ silent: false, printBackground: true }, (success, failureReason) => {
                     if (success) resolve({ ok: true });
                     else {
+                        if (/failed to enumerate printers/i.test(String(failureReason || ''))) {
+                            console.warn('Yazıcılar listelenemedi; PDF kaydetme seçeneği sunuluyor.');
+                            const owner = BrowserWindow.fromWebContents(event.sender);
+                            const options = {
+                                title: 'Sayfayı PDF olarak kaydet',
+                                defaultPath: 'Anka-Web-sayfa.pdf',
+                                filters: [{ name: 'PDF', extensions: ['pdf'] }]
+                            };
+                            let saveDialog;
+                            try {
+                                saveDialog = owner
+                                    ? dialog.showSaveDialog(owner, options)
+                                    : dialog.showSaveDialog(options);
+                            } catch (err) {
+                                console.error('PDF kaydetme iletişim kutusu açılamadı:', err);
+                                resolve({ ok: false, error: 'print-failed' });
+                                return;
+                            }
+                            saveDialog.then(async (result) => {
+                                if (!result) {
+                                    console.error('PDF kaydetme iletişim kutusu boş sonuç döndürdü.');
+                                    resolve({ ok: false, error: 'print-failed' });
+                                    return;
+                                }
+                                if (result.canceled || !result.filePath) {
+                                    resolve({ ok: false, error: 'print-cancelled' });
+                                    return;
+                                }
+                                try {
+                                    if (guest.isDestroyed()) throw new Error('Sekme kapatıldı.');
+                                    const pdf = await guest.printToPDF({ printBackground: true });
+                                    await fs.promises.writeFile(result.filePath, pdf);
+                                    resolve({ ok: true, pdfSaved: true });
+                                } catch (err) {
+                                    console.error('Sayfa PDF olarak kaydedilemedi:', err);
+                                    resolve({ ok: false, error: 'print-failed' });
+                                }
+                            }).catch((err) => {
+                                console.error('PDF kaydetme iletişim kutusu açılamadı:', err);
+                                resolve({ ok: false, error: 'print-failed' });
+                            });
+                            return;
+                        }
                         console.error('Sekme yazdırılamadı:', failureReason || 'Yazdırma başarısız.');
                         resolve({ ok: false, error: 'print-failed' });
                     }
@@ -1867,7 +2297,7 @@ function registerDefaultBrowserHandlers() {
     });
     ipcMain.on('devtools-detached', (event) => {
         const owner = getSenderWindow(event);
-        if (owner && !owner.isDestroyed() && settingEnabled('dev-tools-shortcut', true)) {
+        if (owner && !owner.isDestroyed() && settingEnabled('dev-tools-shortcut', false)) {
             try {
                 if (owner.webContents.isDevToolsOpened()) owner.webContents.closeDevTools();
                 else owner.webContents.openDevTools({ mode: 'detach' });
@@ -1922,7 +2352,11 @@ function registerDefaultBrowserHandlers() {
             });
             child.unref();
 
-            setTimeout(() => app.exit(0), 400);
+            setTimeout(() => {
+                appQuitting = true;
+                clearRunningMarker();
+                app.exit(0);
+            }, 400);
             return { ok: true };
         } catch (err) {
             return { ok: false, error: err.message || 'Temizleme başlatılamadı.' };
@@ -2022,7 +2456,8 @@ function registerDefaultBrowserHandlers() {
     ipcMain.handle('school-management:open-panel', async (event) => {
         if (!isConfigWindow(event.sender)) return { ok: false, error: 'not-authorized' };
         try {
-            await openSchoolManagementWindow(event.sender);
+            const owner = getSenderWindow(event);
+            await openSchoolManagementWindow(owner);
             return { ok: true };
         } catch (err) {
             console.error('Okul yönetim paneli açılamadı:', err);
@@ -2037,6 +2472,9 @@ function registerDefaultBrowserHandlers() {
         dialog,
         getDataPath: getUserDataPath,
         isConfigWindow,
+        isSchoolManagementWindow: (contents) => !!schoolManagementWindow &&
+            !schoolManagementWindow.isDestroyed() && contents === schoolManagementWindow.webContents,
+        manageBrowserTabs: requestSchoolBrowserTabs,
         getWindow: (event) => BrowserWindow.fromWebContents(event.sender),
         applyPolicy: async (event, policy) => {
             const state = readAppState();
@@ -2085,13 +2523,9 @@ function registerDefaultBrowserHandlers() {
         return true;
     };
 
-    ipcMain.handle('set-window-title:apply', (event, value) => ({
-        ok: setWindowTitle(event, value)
-    }));
+    ipcMain.handle('set-window-title:apply', (event, value) => ({ ok: setWindowTitle(event, value) }));
 
-    ipcMain.on('set-window-title', (event, value) => {
-        setWindowTitle(event, value);
-    });
+    ipcMain.on('set-window-title', (event, value) => { setWindowTitle(event, value); });
 
     ipcMain.on('set-theme-source', (event, value) => {
         if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
@@ -2112,7 +2546,7 @@ function registerDefaultBrowserHandlers() {
         if (!writeAppState(state)) {
             console.error('Application setting could not be saved:', payload.id);
             if (!event.sender.isDestroyed()) {
-            event.sender.send('settings-error', 'Ayar kaydedilemedi. Depolama alanını ve dosya izinlerini kontrol edin.');
+                event.sender.send('settings-error', 'Ayar kaydedilemedi. Depolama alanını ve dosya izinlerini kontrol edin.');
             }
             return;
         }
@@ -2121,9 +2555,25 @@ function registerDefaultBrowserHandlers() {
 
     ipcMain.handle('anka:restart', (event) => {
         if (!isConfigWindow(event.sender)) return { ok: false, error: 'not-authorized' };
+        appQuitting = true;
         app.relaunch();
         app.quit();
         return { ok: true };
+    });
+
+    ipcMain.handle('developer-test:crash-recovery', (event) => {
+        if (!isConfigWindow(event.sender) ||
+            !mainWindows.has(BrowserWindow.fromWebContents(event.sender)) ||
+            !settingEnabled('dev-tools-shortcut', false)) return { ok: false, error: 'not-authorized' };
+        showCrashWindow(new Error('Kurtarma ekranı geliştirici araçlarından önizlendi.'));
+        return { ok: true };
+    });
+
+    ipcMain.handle('developer-test:secure-storage', (event) => {
+        if (!isConfigWindow(event.sender) ||
+            !mainWindows.has(BrowserWindow.fromWebContents(event.sender)) ||
+            !settingEnabled('dev-tools-shortcut', false)) return { ok: false, error: 'not-authorized' };
+        return { ok: true, encryptedStorageAvailable: passwordStorageAvailable() };
     });
 
     ipcMain.handle('anka:crash-open-log', async (event) => {
@@ -2142,6 +2592,7 @@ function registerDefaultBrowserHandlers() {
 
     ipcMain.handle('anka:crash-restart', (event) => {
         if (!crashWindows.has(event.sender)) return { ok: false, error: 'not-authorized' };
+        appQuitting = true;
         app.relaunch();
         app.quit();
         return { ok: true };
@@ -2230,8 +2681,9 @@ function registerDefaultBrowserHandlers() {
         try {
             if (process.defaultApp) {
                 if (process.argv.length >= 2) {
-                    app.setAsDefaultProtocolClient('http', process.execPath, [process.argv]);
-                    app.setAsDefaultProtocolClient('https', process.execPath, [process.argv]);
+                    const args = process.argv.slice(1);
+                    app.setAsDefaultProtocolClient('http', process.execPath, args);
+                    app.setAsDefaultProtocolClient('https', process.execPath, args);
                 }
             } else {
                 app.setAsDefaultProtocolClient('http');
@@ -2319,6 +2771,18 @@ function isDefaultAppWindow(contents) {
     }
 }
 
+function isBrowserWindowContents(contents) {
+    if (!contents || contents.isDestroyed()) return false;
+    const owner = BrowserWindow.fromWebContents(contents);
+    if (!owner || !mainWindows.has(owner) || owner.webContents !== contents) return false;
+    try {
+        const url = new URL(contents.getURL());
+        return url.protocol === 'file:' && url.pathname.endsWith('/src/renderer/index.html');
+    } catch (err) {
+        return false;
+    }
+}
+
 function isConfigWindow(contents) {
     if (!contents || contents.isDestroyed()) return false;
     try {
@@ -2352,10 +2816,9 @@ function windowMinimize(event) {
 
 function windowMaximize(event) {
     const owner = getSenderWindow(event);
-    if (owner && !owner.isDestroyed()) {
-        if (owner.isMaximized()) owner.unmaximize();
-        else owner.maximize();
-    }
+    if (!owner || owner.isDestroyed()) return;
+    if (owner.isMaximized()) owner.unmaximize();
+    else owner.maximize();
 }
 
 function windowClose(event) {
@@ -2363,297 +2826,142 @@ function windowClose(event) {
     if (owner && !owner.isDestroyed()) owner.close();
 }
 
-function showWindow() {
-    if (!win || win.isDestroyed()) {
-        createWindow();
-        return;
-    }
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
-}
-
-async function openSchoolManagementWindow(sender) {
-    if (schoolManagementWindow && !schoolManagementWindow.isDestroyed()) {
-        if (schoolManagementWindow.isMinimized()) schoolManagementWindow.restore();
-        schoolManagementWindow.show();
-        schoolManagementWindow.focus();
-        return;
-    }
-    const owner = BrowserWindow.fromWebContents(sender);
-    schoolManagementWindow = new BrowserWindow({
-        width: 1080,
-        height: 820,
-        minWidth: 760,
-        minHeight: 620,
-        show: false,
-        autoHideMenuBar: true,
-        title: 'Anka Web · Okul Yönetimi',
-        icon: path.join(app.getAppPath(), 'src', 'icons', 'dark-logo.png'),
-        ...(owner && !owner.isDestroyed() ? { parent: owner } : {}),
-        webPreferences: {
-            nodeIntegration: true,
-            contextIsolation: false,
-            webSecurity: true,
-            sandbox: false,
-            spellcheck: false
-        }
-    });
-    const panel = schoolManagementWindow;
-    panel.once('ready-to-show', () => {
-        if (!panel.isDestroyed()) panel.show();
-    });
-    panel.on('closed', () => {
-        if (schoolManagementWindow === panel) schoolManagementWindow = null;
-    });
-    try {
-        await panel.loadFile(path.join(app.getAppPath(), 'src', 'renderer', 'school-management.html'));
-    } catch (err) {
-        if (!panel.isDestroyed()) panel.destroy();
-        throw err;
-    }
-}
-
-function destroyTray() {
-    if (!tray) return;
-    tray.destroy();
-    tray = null;
-}
-
-function createTray() {
-    if (tray || !settingEnabled('tray-in-background')) return;
-    try {
-        const iconPath = path.join(app.getAppPath(), 'src', 'icons', 'dark-logo.png');
-        tray = new Tray(iconPath);
-        tray.setToolTip(`Anka Web ${app.getVersion()}`);
-        const menu = Menu.buildFromTemplate([
-            { label: 'Anka Web ' + app.getVersion(), enabled: false },
-            { type: 'separator' },
-            { label: 'Anka Web’i Aç', click: showWindow },
-            { label: 'Pencereyi Kapat', click: () => { if (win && !win.isDestroyed()) win.hide(); } },
-            { label: 'Yeni Sekme Aç', click: () => {
-                showWindow();
-                if (win && !win.isDestroyed()) win.webContents.send('open-new-tab', 'newtab.html');
-            } },
-            { label: 'Yeni Pencere Aç', click: () => createSecondaryWindow({ profileId: 'default' }) },
-            { label: 'Yeni Gizli Pencere Aç', click: () => createSecondaryWindow({ incognito: true }) },
-            { label: 'Güncellemeleri Kontrol Et', click: () => { showWindow(); checkUpdates(win); } },
-            { type: 'separator' },
-            { label: 'Uygulamadan Çık', click: () => { appQuitting = true; app.quit(); } }
-        ]);
-        tray.setContextMenu(menu);
-        tray.on('click', () => {
-            if (win && !win.isDestroyed() && win.isVisible()) win.hide();
-            else showWindow();
-        });
-        tray.on('double-click', showWindow);
-    } catch (err) {
-        tray = null;
-        console.error('Sistem tepsisi oluşturulamadı:', err);
-    }
-}
-
-function applyStartupOnLogin(enabled) {
-    try {
-        if (process.platform === 'win32' || process.platform === 'darwin') {
-            const args = process.defaultApp ? [app.getAppPath(), '--start-minimized'] : ['--start-minimized'];
-            app.setLoginItemSettings({ openAtLogin: enabled, args });
-            return { ok: true };
-        }
-        if (process.platform === 'linux') {
-            const autostartDir = path.join(app.getPath('home'), '.config', 'autostart');
-            const entry = path.join(autostartDir, 'anka-web.desktop');
-            if (!enabled) {
-                fs.rmSync(entry, { force: true });
-                return { ok: true };
-            }
-            const executable = process.defaultApp
-                ? `"${process.execPath.replace(/(["\\])/g, '\\$1')}" "${app.getAppPath().replace(/(["\\])/g, '\\$1')}"`
-                : `"${process.execPath.replace(/(["\\])/g, '\\$1')}"`;
-            fs.mkdirSync(autostartDir, { recursive: true });
-            fs.writeFileSync(entry, `[Desktop Entry]\nType=Application\nName=Anka Web\nExec=${executable} --start-minimized\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`, { encoding: 'utf8', mode: 0o600 });
-            fs.chmodSync(entry, 0o600);
-            return { ok: true };
-        }
-        return { ok: false, error: 'Bu işletim sisteminde otomatik başlatma desteklenmiyor.' };
-    } catch (err) {
-        console.error('Otomatik başlatma ayarı uygulanamadı:', err);
-        return { ok: false, error: err.message };
-    }
-}
-
-function setFullscreen(val, event) {
+function setFullscreen(value, event) {
     const owner = getSenderWindow(event);
-    if (owner && !owner.isDestroyed()) owner.setFullScreen(!!val);
+    if (owner && !owner.isDestroyed()) owner.setFullScreen(!!value);
 }
 
-function ensureLinuxDesktopShortcut() {
-    if (process.platform !== 'linux') return;
-    const installedEntry = '/usr/share/applications/anka-web.desktop';
-    if (!fs.existsSync(installedEntry)) return;
+async function bootstrap() {
+    const marker = getAppDataFile(RUNNING_MARKER_FILE);
     try {
-        const desktopEntry = path.join(app.getPath('desktop'), 'anka-web.desktop');
-        if (fs.existsSync(desktopEntry)) return;
-        fs.mkdirSync(path.dirname(desktopEntry), { recursive: true });
-        fs.copyFileSync(installedEntry, desktopEntry, fs.constants.COPYFILE_EXCL);
-        fs.chmodSync(desktopEntry, 0o755);
-    } catch (err) {}
-}
-
-app.whenReady().then(async () => {
-    const runningMarker = getAppDataFile(RUNNING_MARKER_FILE);
-    uncleanShutdownDetected = fs.existsSync(runningMarker) &&
-        settingEnabled('restore-session') && readCrashRecoveryWindows().length > 0;
+        uncleanShutdownDetected = fs.existsSync(marker) &&
+            !fs.existsSync(getAppDataFile(CRASH_RECOVERY_HANDLED_FILE)) &&
+            readCrashRecoveryWindows().some((windowState) => windowState.tabs.length > 0);
+    } catch (err) {
+        console.error('Application shutdown state could not be read:', err);
+    }
     try {
         fs.mkdirSync(getUserDataPath(), { recursive: true });
-        fs.writeFileSync(runningMarker, String(process.pid), { encoding: 'utf8', mode: 0o600 });
-    } catch (err) {
-        console.error('Application shutdown state could not be recorded:', err);
-        uncleanShutdownDetected = false;
-    }
+        fs.writeFileSync(marker, String(process.pid), { mode: 0o600 });
+    } catch (e) {}
 
-    if (process.platform === 'win32' && typeof app.setUserTasks === 'function') {
-        app.setAppUserModelId('com.wraitgame.ankaweb');
-        const appIconPath = path.join(app.getAppPath(), 'src', 'icons', 'logo.ico');
-        const appArguments = (command) => process.defaultApp
-            ? `"${app.getAppPath().replace(/"/g, '\\"')}" ${command}`
-            : command;
-        try {
-            app.setUserTasks([
-                {
-                    program: app.getPath('exe'),
-                    arguments: appArguments('--new-tab'),
-                    title: 'Yeni Sekme',
-                    description: 'Anka Web’de yeni sekme aç',
-                    iconPath: appIconPath,
-                    iconIndex: 0
-                },
-                {
-                    program: app.getPath('exe'),
-                    arguments: appArguments('--new-incognito-tab'),
-                    title: 'Yeni Gizli Sekme',
-                    description: 'Anka Web’de yeni gizli sekme aç',
-                    iconPath: appIconPath,
-                    iconIndex: 0
-                },
-                {
-                    program: app.getPath('exe'),
-                    arguments: appArguments('--new-window'),
-                    title: 'Yeni Pencere',
-                    description: 'Anka Web’de yeni pencere aç',
-                    iconPath: appIconPath,
-                    iconIndex: 0
-                },
-                {
-                    program: app.getPath('exe'),
-                    arguments: appArguments('--new-incognito-window'),
-                    title: 'Yeni Gizli Pencere',
-                    description: 'Anka Web’de yeni gizli pencere aç',
-                    iconPath: appIconPath,
-                    iconIndex: 0
-                }
-            ]);
-        } catch (err) {
-            console.error('Görev çubuğu kısayolları kaydedilemedi:', err);
-        }
-    }
     setupSessionHandlers();
     setupDownloadManager();
     registerDefaultBrowserHandlers();
-    ensureLinuxDesktopShortcut();
-    createTray();
-    const startupResult = applyStartupOnLogin(settingEnabled('start-on-login'));
-    if (!startupResult.ok) console.error('Sistem başlangıç ayarı eşitlenemedi:', startupResult.error);
+    pendingUpdateSession = readUpdateSession();
 
-    let flow = { proceed: true, release() {} };
-    try { flow = await runFirstLaunch(); }
-    catch (err) { console.error(err); }
-    if (!flow.proceed) return;
-
-    createWindow();
-    loadSavedDeveloperExtensions().catch((err) => {
-        console.error('Saved developer extensions could not be loaded:', err);
-        if (win && !win.isDestroyed()) win.webContents.send('settings-error', 'Yerel geliştirici paketleri başlatılamadı.');
-    });
-
-    const releaseTimer = setTimeout(() => flow.release(), 10000);
-    if (typeof releaseTimer.unref === 'function') releaseTimer.unref();
-    if (win && !win.isDestroyed()) {
-        win.once('ready-to-show', () => {
-            clearTimeout(releaseTimer);
-            flow.release();
-        });
+    const startupWindowOptions = {
+        profileId: pendingUpdateSession ? pendingUpdateSession.profileId : 'default',
+        incognito: process.argv.includes('--new-incognito-window') || process.argv.includes('--new-incognito-tab')
+    };
+    const startupTask = typeof runFirstLaunch === 'function' ? runFirstLaunch() : Promise.resolve({ proceed: true });
+    if (isSplashOpen()) {
+        try { await loadSavedDeveloperExtensions(); } catch (err) { console.error('Extension restore failed:', err); }
+        createWindow(startupWindowOptions);
+        startupInProgress = false;
+        const startup = await startupTask;
+        if (!startup || !startup.proceed) return;
+        const present = startupWindowPresenter;
+        startupWindowPresenter = null;
+        if (present) present();
+        if (typeof instance.flushPending === 'function') instance.flushPending();
     } else {
-        clearTimeout(releaseTimer);
-        flow.release();
+        const startup = await startupTask;
+        if (!startup || !startup.proceed) return;
+        try { await loadSavedDeveloperExtensions(); } catch (err) { console.error('Extension restore failed:', err); }
+        createWindow(startupWindowOptions);
+        startupInProgress = false;
     }
 
-    app.on('activate', () => {
-        showWindow();
-    });
-});
+    if (settingEnabled('tray-in-background')) {
+        try { createTray(); } catch (err) { console.error('Tray init failed:', err); }
+    }
 
-app.on('before-quit', (event) => {
-    appQuitting = true;
-    flushI18nCache();
-    if (cacheCleanupComplete || !settingEnabled('clear-cache-exit')) return;
-    event.preventDefault();
-    if (cacheCleanupStarted) return;
-    cacheCleanupStarted = true;
+}
 
-    const ses = session.defaultSession;
-    Promise.all([
-        ses.clearCache(),
-        ses.clearStorageData({ storages: ['cookies', 'cachestorage', 'serviceworkers'] })
-    ]).finally(() => {
-        cacheCleanupComplete = true;
-        app.quit();
-    });
-});
-
-app.on('will-quit', () => {
-    flushI18nCache();
-    if (i18nCacheTimer) { clearTimeout(i18nCacheTimer); i18nCacheTimer = 0; }
-    if (_downloadCleanupTimer) { clearInterval(_downloadCleanupTimer); _downloadCleanupTimer = null; }
-    try { fs.rmSync(getAppDataFile(RUNNING_MARKER_FILE), { force: true }); }
-    catch (err) { console.error('Application shutdown state could not be cleared:', err); }
-});
-
-ipcMain.handle('find-in-page', (event, text, options) => {
-    if (win && !win.isDestroyed()) return win.webContents.findInPage(text, options);
-});
-
-ipcMain.handle('stop-find-in-page', (event, action) => {
-    if (win && !win.isDestroyed()) return win.webContents.stopFindInPage(action);
+app.whenReady().then(bootstrap).catch((err) => {
+    console.error('Bootstrap failed:', err);
+    try { showCrashWindow(err); } catch (e) {}
 });
 
 app.on('window-all-closed', () => {
-    if (isSplashOpen()) return;
-    if (tray && settingEnabled('tray-in-background')) return;
-    if (process.platform !== 'darwin') app.quit();
+    if (startupInProgress) return;
+    if (process.platform !== 'darwin' && !tray) app.quit();
 });
 
-process.on('uncaughtException', (error) => {
-    if (error && error.message && (error.message.includes('Render frame was disposed') || error.message.includes('Object has been destroyed'))) return;
-    console.error(error);
-    showCrashWindow(error);
+app.on('activate', () => {
+    if (isSplashOpen()) return;
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    else if (win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
+    }
+});
+
+app.on('before-quit', (event) => {
+    if (quittingInProgress) return;
+    appQuitting = true;
+    try {
+        if (i18nCacheTimer) {
+            clearTimeout(i18nCacheTimer);
+            i18nCacheTimer = 0;
+        }
+        if (i18nCachePending) flushI18nCache();
+    } catch (err) {
+        console.error('before-quit flush failed:', err);
+    }
+});
+
+app.on('will-quit', () => {
+    quittingInProgress = true;
+    try { destroyTray(); } catch (e) {}
+    try {
+        if (_downloadCleanupTimer) {
+            clearInterval(_downloadCleanupTimer);
+            _downloadCleanupTimer = null;
+        }
+    } catch (e) {}
+    try {
+        if (schoolManagementWindow && !schoolManagementWindow.isDestroyed()) schoolManagementWindow.destroy();
+    } catch (e) {}
+    try {
+        for (const [requestId, pending] of pendingSchoolBrowserRequests) {
+            clearTimeout(pending.timer);
+            pending.resolve({ ok: false, error: 'app-quitting' });
+        }
+        pendingSchoolBrowserRequests.clear();
+    } catch (e) {}
+    clearRunningMarker();
+    try { flushI18nCache(); } catch (e) {}
+});
+
+process.on('exit', clearRunningMarker);
+
+app.on('render-process-gone', (event, contents, details) => {
+    if (!details || details.reason === 'clean-exit') return;
+    if (!contents || contents.isDestroyed()) return;
+    const owner = BrowserWindow.fromWebContents(contents);
+    if (!owner || !mainWindows.has(owner) || owner.webContents !== contents) return;
+    try {
+        showCrashWindow(new Error(`Renderer ${contents.id} terminated: ${details.reason || 'unknown'}`));
+    } catch (err) { console.error('Renderer crash handling failed:', err); }
+});
+
+app.on('child-process-gone', (event, details) => {
+    if (!details || details.reason === 'clean-exit') return;
+    console.error('Child process gone:', details.type, details.reason);
+});
+
+process.on('uncaughtException', (err) => {
+    console.error('Uncaught exception:', err);
+    try {
+        if (app.isReady()) showCrashWindow(err);
+        else writeCrashLog(err);
+    } catch (e) {}
 });
 
 process.on('unhandledRejection', (reason) => {
-    console.error(reason);
+    console.error('Unhandled rejection:', reason);
+    try { writeCrashLog(reason instanceof Error ? reason : new Error(String(reason))); } catch (e) {}
 });
-
-module.exports = {
-    createWindow,
-    registerDefaultBrowserHandlers,
-    getDownloadsList,
-    openDownloadItem,
-    showDownloadInFolder,
-    pauseDownload,
-    resumeDownload,
-    cancelDownload,
-    windowMinimize,
-    windowMaximize,
-    windowClose,
-    setFullscreen
-};

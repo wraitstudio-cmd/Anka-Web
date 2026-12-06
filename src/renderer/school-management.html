@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="dark light">
 <title>Anka Web - Okul Yönetimi</title>
 <link rel="stylesheet" href="school-management.css">
+<script defer src="../core/scripts/logo-theme.js"></script>
 </head>
 <body>
 <main class="app-shell">
@@ -27,7 +28,7 @@
     <div>
       <p class="eyebrow">YEREL AĞ YÖNETİMİ</p>
       <h2>Cihazları ve okul ayarlarını tek yerden yönetin</h2>
-      <p>Bu panel yalnızca eşleştirdiğiniz bilgisayarlara seçtiğiniz tarayıcı ayarlarını gönderir. Cihaz ekranı, açık sekmeler ve geçmiş hiçbir zaman yöneticiye gösterilmez.</p>
+      <p>Bu panel yalnızca eşleştirdiğiniz bilgisayarlara seçtiğiniz tarayıcı ayarlarını gönderir. Yönetici, parola doğrulamasıyla bu bilgisayardaki normal sekmeleri görüntüleyip yönetebilir; gizli sekmeler, çerezler ve ziyaret geçmişi paylaşılmaz.</p>
     </div>
     <div class="intro-mark" aria-hidden="true">A</div>
   </section>
@@ -125,6 +126,27 @@
           <span id="invite-export-message" class="form-message" role="status"></span>
         </div>
       </article>
+    </section>
+
+    <section class="card">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">BU BİLGİSAYAR</p>
+          <h2>Açık sekmeleri yönet</h2>
+        </div>
+        <button id="browser-tabs-refresh" class="button button-quiet" type="button">Sekmeleri yenile</button>
+      </div>
+      <p class="muted">Bu liste yalnızca bu bilgisayarda görünür. Gizli sekmeler ve sayfa yolları listelenmez; çerezlere erişilmez. Her işlemde yönetici parolası yeniden doğrulanır.</p>
+      <form id="browser-tab-open-form" class="inline-form">
+        <label class="field grow">
+          <span>Yeni sekme adresi (HTTP veya HTTPS)</span>
+          <input id="browser-tab-url" type="url" inputmode="url" maxlength="4096" placeholder="https://example.com" required>
+        </label>
+        <button class="button button-primary" type="submit">Sekme aç</button>
+      </form>
+      <div id="browser-tab-list" class="stack-list"></div>
+      <p id="browser-tab-empty" class="empty-state">Sekme listesi henüz yüklenmedi.</p>
+      <p id="browser-tab-message" class="form-message" role="status"></p>
     </section>
 
     <section class="card">

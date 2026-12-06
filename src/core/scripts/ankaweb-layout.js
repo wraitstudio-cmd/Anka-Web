@@ -5,7 +5,7 @@
     const $ = (id) => document.getElementById(id);
     const RISKY_EXT_RE = /\.(exe|msi|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|scr|pif|jar|sh|bash|zsh|desktop|appimage|deb|rpm|run|dll|so|dylib|reg|lnk|url|command|pkg|html?|shtml|xhtml|svg|xml|mht|mhtml|xsl|xslt)$/i;
     const MS_PER_DAY = 86400000;
-    const PAGE_URLS = { settings: 'ankaweb://ayarlar', help: 'ankaweb://yardım', downloads: 'ankaweb://indirilenler', history: 'ankaweb://geçmiş' };
+    const PAGE_URLS = { settings: 'ankaweb://settings', help: 'ankaweb://help', downloads: 'ankaweb://downloads', history: 'ankaweb://history' };
 
     let memTimer = 0;
     let pageKind = '';
@@ -49,13 +49,11 @@
     function applyChromeLayout() {
         const root = document.documentElement;
         const sidebarSide = ls('sidebar-side', 'left') === 'right' ? 'right' : 'left';
-        const sidePanelSide = ls('side-panel-side', 'right') === 'left' ? 'left' : 'right';
         const bookmarksBar = ls('bookmarks-bar', 'auto');
         const showHome = ls('show-home-btn', 'true') === 'false' ? 'off' : 'on';
         const tabMem = ls('tab-memory', 'false') === 'true' ? 'on' : 'off';
         const zoom = parseInt(ls('page-zoom', '100'), 10);
         root.dataset.sidebarSide = sidebarSide;
-        root.dataset.sidePanelSide = sidePanelSide;
         root.dataset.bookmarksBar = ['always', 'never', 'auto'].includes(bookmarksBar) ? bookmarksBar : 'auto';
         root.dataset.homeBtn = showHome;
         root.dataset.tabMem = tabMem;
@@ -154,24 +152,42 @@
 
     function hidePage() {
         const oldKind = pageKind;
-        if (document.body.dataset.systemPage) delete document.body.dataset.systemPage;
         const node = $('internal-page');
-        if (node) {
-            node.classList.remove('open');
-            node.replaceChildren();
-        }
         if (oldKind === 'settings') {
             const panel = $('settings-panel');
-            if (panel && panel.style.display === 'flex' && typeof window.__toggleSettings === 'function') window.__toggleSettings();
+            if (panel && typeof window.__ankaCloseSettingsPanel === 'function') window.__ankaCloseSettingsPanel();
+            if (panel) {
+                panel.style.display = 'none';
+                if (panel.parentNode !== document.body) document.body.appendChild(panel);
+            }
+            const overlay = $('settings-overlay');
+            if (overlay) {
+                overlay.classList.remove('visible');
+                overlay.style.opacity = '0';
+                overlay.style.display = 'none';
+            }
+            if (window.AnkaWindowUtils) window.AnkaWindowUtils.deactivate('settings');
         } else if (oldKind === 'help') {
             const help = $('help-panel');
             if (help) {
                 help.style.display = 'none';
+                help.style.removeProperty('opacity');
+                help.style.removeProperty('transform');
                 help.dataset.ankaOpen = 'false';
+                help.classList.remove('open');
+                if (help.parentNode !== document.body) document.body.appendChild(help);
             }
             const overlay = $('help-overlay');
-            if (overlay) overlay.style.display = 'none';
+            if (overlay) {
+                overlay.style.opacity = '0';
+                overlay.style.display = 'none';
+            }
             if (window.AnkaWindowUtils) window.AnkaWindowUtils.deactivate('help');
+        }
+        if (document.body.dataset.systemPage) delete document.body.dataset.systemPage;
+        if (node) {
+            node.classList.remove('open');
+            node.replaceChildren();
         }
         pageKind = '';
     }
@@ -496,21 +512,44 @@
         pageKind = kind;
         document.body.dataset.systemPage = kind;
         if (kind === 'settings') {
-            const panel = $('settings-panel');
-            if (panel && panel.style.display !== 'flex' && typeof window.__toggleSettings === 'function') window.__toggleSettings();
+            let panel = $('settings-panel');
+            const openSettings = window.__ankaEnsureSettingsOpen || window.__toggleSettings;
+            const opening = typeof openSettings === 'function' ? openSettings() : null;
+            panel = $('settings-panel');
+            const host = ensurePage();
+            host.classList.add('open');
+            if (panel && panel.parentNode !== host) host.appendChild(panel);
+            if (opening && typeof opening.then === 'function') {
+                opening.then((opened) => {
+                    if (opened === false) return;
+                    if (pageKind === 'settings' && document.body.dataset.systemPage === 'settings') {
+                        if (panel) {
+                            panel.style.display = 'flex';
+                            panel.style.opacity = '1';
+                            panel.style.transform = 'none';
+                        }
+                        return;
+                    }
+                    if (panel && typeof window.__ankaCloseSettingsPanel === 'function') window.__ankaCloseSettingsPanel();
+                    if (panel && panel.parentNode !== document.body) document.body.appendChild(panel);
+                }).catch((err) => console.error('Ayarlar sekmesi açılamadı:', err));
+            }
         } else if (kind === 'help') {
             if (typeof createHelpPanel === 'function') createHelpPanel();
             const help = $('help-panel');
             if (help) {
-                help.style.display = 'block';
+                const host = ensurePage();
+                host.classList.add('open');
+                if (help.parentNode !== host) host.appendChild(help);
+                help.style.display = 'flex';
                 help.dataset.ankaOpen = 'true';
+                help.classList.add('open');
                 help.style.opacity = '1';
                 help.style.transform = 'none';
             }
             const overlay = $('help-overlay');
             if (overlay) overlay.style.display = 'none';
             if (window.AnkaWindowUtils) window.AnkaWindowUtils.activate('help');
-            ensurePage().classList.add('open');
         } else if (kind === 'history') {
             showHistory();
         } else if (kind === 'downloads') {
@@ -530,7 +569,9 @@
 
     window.openAnkaPage = function (kind) {
         if (!PAGES[kind]) return;
-        if (ls('system-pages-mode', 'panel') === 'tab') {
+        if (ls('system-pages-mode', 'tab') === 'tab') {
+            if (typeof window.__ankaNavigateCurrentSystemTab === 'function' &&
+                window.__ankaNavigateCurrentSystemTab(kind)) return;
             if (typeof createNewTab === 'function') createNewTab(PAGE_URLS[kind]);
             return;
         }

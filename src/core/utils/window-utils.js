@@ -32,6 +32,11 @@
         if (!entry) return;
         if (activeId === id) activeId = '';
         setExpanded(entry, false);
+        if (entry.overlay && !isOpen(entry)) {
+            entry.overlay.classList.remove('visible');
+            entry.overlay.style.opacity = '0';
+            entry.overlay.style.display = 'none';
+        }
     }
 
     function close(id, reason) {

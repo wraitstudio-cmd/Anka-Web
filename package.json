@@ -1,9 +1,9 @@
 {
   "name": "anka-web",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "description": "Anka Web Tarayıcısı",
   "main": "src/core/main/main.js",
-"scripts": {
+  "scripts": {
     "start": "electron .",
     "build:win": "electron-builder --win --x64",
     "build:linux": "electron-builder --linux dir --x64 && node build/pack-linux.js",
@@ -31,6 +31,10 @@
     "nodeGypRebuild": false,
     "buildDependenciesFromSource": false,
     "electronLanguages": ["en-US", "tr"],
+    "electronDownload": {
+      "cache": "node_modules/.cache/electron"
+    },
+    "afterPack": "build/after-pack.js",
     "directories": {
       "output": "dist/${version}"
     },
@@ -41,9 +45,26 @@
       "!**/*.map",
       "!**/*.md",
       "!**/*.ts",
+      "!**/*.tsx",
+      "!**/*.markdown",
+      "!**/*.flow",
       "!**/.git/**",
+      "!**/.github/**",
+      "!**/.vscode/**",
+      "!**/.idea/**",
+      "!**/test/**",
+      "!**/tests/**",
+      "!**/__tests__/**",
+      "!**/example/**",
+      "!**/examples/**",
+      "!**/doc/**",
+      "!**/docs/**",
+      "!**/benchmark/**",
+      "!**/benchmarks/**",
+      "!**/*.yml",
+      "!**/*.yaml",
       "!**/node_modules/**/{test,tests,__tests__,example,examples,doc,docs,benchmark,benchmarks}/**",
-      "!**/node_modules/**/*.{md,map,ts,tsx,yml,yaml,markdown}"
+      "!**/node_modules/**/*.{md,map,ts,tsx,yml,yaml,markdown,flow}"
     ],
     "protocols": [
       {
@@ -68,6 +89,7 @@
     },
     "nsis": {
       "include": "build/installer.nsh",
+      "license": "LICENSE",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "allowElevation": false,
@@ -83,7 +105,8 @@
       "language": "1055",
       "deleteAppDataOnUninstall": true,
       "runAfterFinish": true,
-      "artifactName": "Anka_Web_${version}.${ext}"
+      "artifactName": "Anka_Web_${version}.${ext}",
+      "useZip": false
     },
     "msi": {
       "oneClick": false,
@@ -93,7 +116,7 @@
       "artifactName": "Anka_Web_${version}_${arch}.${ext}"
     },
     "linux": {
-      "icon": "src/icons/dark-logo.png",
+      "icon": "src/icons/main-logo.png",
       "executableName": "anka-web",
       "maintainer": "WraitGame <wraitstudio@gmail.com>",
       "category": "Network;WebBrowser",

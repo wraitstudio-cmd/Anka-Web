@@ -16,26 +16,39 @@
 
     const ICONS_BASE = resolveIconsBase();
     const LOGO_NORMAL = ICONS_BASE + 'dark-logo.png';
-    const LOGO_WHITE = ICONS_BASE + 'white-logo.png';
-    const LOGO_FILE_RE = /\/(?:dark-logo|white-logo)\.png$/i;
+    const LOGO_LIGHT = ICONS_BASE + 'main-logo.png';
+    const LOGO_FALLBACK = ICONS_BASE + 'logo.ico';
+    const LOGO_FILE_RE = /\/(?:dark-logo|main-logo)\.png$/i;
 
     function isLight() {
         const html = document.documentElement;
         const body = document.body;
-        return (
-            (html && html.classList.contains('light-theme')) ||
+        if ((html && html.classList.contains('light-theme')) ||
             (body && body.classList.contains('light-theme')) ||
-            (html && html.dataset.themePreset === 'light')
-        );
+            (html && html.dataset.themePreset === 'light')) return true;
+        if (html && html.dataset.themePreset === 'dark') return false;
+        try {
+            const preset = localStorage.getItem('set_theme-preset');
+            if (preset) {
+                if (preset === 'light') return true;
+                if (preset !== 'system') return false;
+            } else {
+                const legacy = localStorage.getItem('set_dark-mode');
+                if (legacy === 'false') return true;
+                if (legacy === 'true') return false;
+            }
+        } catch (error) {}
+        return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
     }
 
     function currentLogo() {
-        return isLight() ? LOGO_WHITE : LOGO_NORMAL;
+        return isLight() ? LOGO_LIGHT : LOGO_NORMAL;
     }
 
     window.ankaGetLogo = currentLogo;
     window.ankaLogoNormal = LOGO_NORMAL;
-    window.ankaLogoWhite = LOGO_WHITE;
+    window.ankaLogoLight = LOGO_LIGHT;
+    window.ankaLogoMain = LOGO_LIGHT;
 
     function updateCssVar() {
         document.documentElement.style.setProperty(
@@ -60,6 +73,7 @@
 
     function swapImg(img) {
         if (!img || img.tagName !== 'IMG') return;
+        if (img.dataset.ankaLogoFallback === 'true') return;
         const current = img.getAttribute('src') || '';
         let base = img.getAttribute('data-anka-logo-base');
 
@@ -67,9 +81,17 @@
             base = logoVariant(current, 'dark-logo.png');
             if (!base) return;
             img.setAttribute('data-anka-logo-base', base);
+            img.addEventListener('error', function () {
+                if (img.dataset.ankaLogoFallback === 'true') {
+                    console.error('Anka Web logo yedek simgesi de yüklenemedi:', img.currentSrc || img.src);
+                    return;
+                }
+                img.dataset.ankaLogoFallback = 'true';
+                img.src = LOGO_FALLBACK;
+            });
         }
 
-        const target = isLight() ? logoVariant(base, 'white-logo.png') : base;
+        const target = isLight() ? logoVariant(base, 'main-logo.png') : base;
         if (!target) return;
 
         if (current !== target) {

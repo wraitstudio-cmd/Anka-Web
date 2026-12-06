@@ -1273,11 +1273,9 @@
         const wasOpen = sideOpen;
         sideOpen = true;
         panel.hidden = false;
-        const btn = $('side-btn');
         if (window.AnkaWindowUtils) {
             window.AnkaWindowUtils.register('side-panel', {
                 panel,
-                trigger: btn,
                 group: 'side-panels',
                 role: 'complementary',
                 isOpen: () => sideOpen,
@@ -1286,10 +1284,6 @@
                 dismissOnEscape: true
             });
             window.AnkaWindowUtils.activate('side-panel');
-        }
-        if (btn) {
-            btn.classList.add('active');
-            btn.setAttribute('aria-pressed', 'true');
         }
         const search = $('xt-side-search');
         if (search) search.value = '';
@@ -1304,11 +1298,6 @@
         if (window.AnkaWindowUtils) window.AnkaWindowUtils.deactivate('side-panel');
         const panel = $('xt-side');
         if (panel) panel.hidden = true;
-        const btn = $('side-btn');
-        if (btn) {
-            btn.classList.remove('active');
-            btn.setAttribute('aria-pressed', 'false');
-        }
         fireResize();
     }
 
@@ -1518,13 +1507,11 @@
         if (home) home.addEventListener('click', goHome);
         const star = $('star-btn');
         if (star) star.addEventListener('click', toggleBookmark);
-        const side = $('side-btn');
-        if (side) side.addEventListener('click', () => openSide());
-        window.__ankaOpenHistory = () => openSide('history', true);
+        window.__ankaOpenHistory = () => openHistoryPanel();
         window.__ankaUpdateBookmarksBar = updateBar;
         const profileBtn = $('profile-btn');
         if (profileBtn) profileBtn.addEventListener('click', openProfile);
-        window.__ankaOpenBookmarks = () => openSide('bookmarks', true);
+        window.__ankaOpenBookmarks = () => openBookmarksPanel();
         const overflow = $('bm-overflow');
         if (overflow) overflow.addEventListener('click', openOverflow);
 
@@ -1608,15 +1595,13 @@
             const isD = code === 'KeyD' && !event.shiftKey;
             const isBar = code === 'KeyB' && event.shiftKey;
             const isMarks = code === 'KeyO' && event.shiftKey;
-            const isSide = code === 'KeyY' && event.shiftKey;
-            if (!isD && !isBar && !isMarks && !isSide) return;
+            if (!isD && !isBar && !isMarks) return;
             event.preventDefault();
             event.stopPropagation();
             if (event.repeat) return;
             if (isD) toggleBookmark();
             else if (isBar) toggleBar();
-            else if (isSide) openSide();
-            else openSide('bookmarks');
+            else openBookmarksPanel();
         }, true);
 
         if (typeof ResizeObserver === 'function') {

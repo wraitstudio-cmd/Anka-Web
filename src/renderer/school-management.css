@@ -185,6 +185,7 @@ p { line-height: 1.58; }
 
 .stack-list, .device-list { display: grid; gap: 8px; }
 .request-row, .device-row { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border: 1px solid rgba(255, 255, 255, .075); border-radius: 9px; background: rgba(255, 255, 255, .025); }
+.browser-tab-row { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border: 1px solid rgba(255, 255, 255, .075); border-radius: 9px; background: rgba(255, 255, 255, .025); }
 .request-info, .device-info { min-width: 0; flex: 1; }
 .request-info strong, .device-info strong { display: block; color: #eceef4; font-size: 13px; overflow-wrap: anywhere; }
 .request-info small, .device-info small { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }

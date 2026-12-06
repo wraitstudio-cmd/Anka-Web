@@ -9,7 +9,10 @@
     const THEME_CLASSES = ['light-theme', 'theme-catppuccin', 'theme-cyberpunk', 'theme-dracula', 'theme-nord', 'theme-oled', 'theme-emerald', 'theme-sunset', 'theme-forest', 'theme-rose', 'theme-slate'];
     const lightMQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : { matches: false };
     const reducedMQ = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
-    const LOW_END = (navigator.hardwareConcurrency || 4) <= 2 || (navigator.deviceMemory || 4) <= 2 || reducedMQ.matches;
+    const LOW_END = !!(window.ANKA_ENV && window.ANKA_ENV.lowEnd) ||
+        (navigator.hardwareConcurrency || 4) <= 2 ||
+        (navigator.deviceMemory || 8) <= 4 ||
+        reducedMQ.matches;
 
     const SCHOOL_POLICY = {
         'dev-tools-shortcut': 'false',
@@ -23,7 +26,7 @@
         'max-tabs': '6',
         'max-live-tabs': '6',
         'safe-search': 'strict',
-        'touch-mode': 'true',
+        'touch-mode': 'false',
         'ui-animations': 'false',
         'reduce-transparency': 'true'
     };
@@ -34,6 +37,32 @@
         'smooth-scrolling': 'false',
         'reduce-transparency': 'true',
         'fps-meter': 'true'
+    };
+    const PERFORMANCE_PROFILES = {
+        balanced: {
+            'memory-saver': 'false',
+            'background-tab-throttling': 'true',
+            'low-end-mode': 'false',
+            'max-live-tabs': '8',
+            'tab-sleep-minutes': '20',
+            'ui-animations': 'true'
+        },
+        memory: {
+            'memory-saver': 'true',
+            'background-tab-throttling': 'true',
+            'low-end-mode': 'true',
+            'max-live-tabs': '4',
+            'tab-sleep-minutes': '5',
+            'ui-animations': 'false'
+        },
+        speed: {
+            'memory-saver': 'false',
+            'background-tab-throttling': 'false',
+            'low-end-mode': 'false',
+            'max-live-tabs': '16',
+            'tab-sleep-minutes': '45',
+            'ui-animations': 'true'
+        }
     };
 
     const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -48,12 +77,14 @@
 
     const SETTINGS_CSS = `
 :root{--sp-transition-duration:.22s;--sp-transition-curve:cubic-bezier(.16,1,.3,1)}
-#settings-panel{display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%) scale(.96);width:920px;height:min(700px,calc(100vh - 40px));max-width:94vw;max-height:94vh;background:var(--bg-secondary,#18181b);color:var(--text-color,#f4f4f5);border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,.5),0 0 0 1px var(--border-color,#27272a);z-index:100001;font-family:'Segoe UI',system-ui,-apple-system,sans-serif;opacity:0;transition:transform var(--sp-transition-duration) var(--sp-transition-curve),opacity var(--sp-transition-duration) ease;overflow:hidden;box-sizing:border-box;contain:layout style paint}
+#settings-panel{display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%) scale(.96);width:920px;height:min(700px,calc(100vh - 40px));min-width:min(600px,94vw);min-height:min(420px,94vh);max-width:94vw;max-height:94vh;resize:both;background:var(--bg-secondary,#18181b);color:var(--text-color,#f4f4f5);border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,.5),0 0 0 1px var(--border-color,#27272a);z-index:100001;font-family:'Segoe UI',system-ui,-apple-system,sans-serif;opacity:0;transition:transform var(--sp-transition-duration) var(--sp-transition-curve),opacity var(--sp-transition-duration) ease;overflow:hidden;box-sizing:border-box;contain:layout style paint}
 #settings-panel *{box-sizing:border-box}
 #settings-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:100000;backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);transition:opacity var(--sp-transition-duration) ease;opacity:0}
 #settings-overlay.visible{opacity:1}
 html.reduce-effects #settings-panel,html.reduce-effects #settings-overlay{--sp-transition-duration:0s}
 html.reduce-effects #settings-panel *{transition:none!important;animation:none!important}
+html.perf-lite #settings-panel,html.perf-lite #settings-overlay,html.perf-lite .settings-header{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;transition:none!important;box-shadow:none!important}
+html.perf-lite #settings-panel *,html.perf-lite #settings-overlay *{animation:none!important;transition-duration:.12s!important;transition-delay:0s!important}
 html[data-density="compact"] #settings-panel{--sp-density:.82}
 html[data-density="comfortable"] #settings-panel{--sp-density:1.15}
 .settings-layout{display:flex;height:100%;width:100%}
@@ -61,7 +92,8 @@ html[data-density="comfortable"] #settings-panel{--sp-density:1.15}
 .settings-brand{display:flex;align-items:center;gap:10px;padding:4px 10px 16px;font-size:15px;font-weight:700;color:var(--text-color,#f4f4f5)}
 .settings-guide-button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:42px;margin:0 4px 12px;padding:8px 10px;border:1px solid var(--border-color,#27272a);border-radius:9px;background:var(--bg-secondary,#18181b);color:var(--text-color,#f4f4f5);font:600 12px 'Segoe UI',system-ui,sans-serif;text-align:center;cursor:pointer;touch-action:manipulation}
 .settings-guide-button:hover{border-color:var(--accent,#ff4757);background:rgba(255,71,87,.1)}
-.settings-brand-icon{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--accent,#ff4757),var(--accent-2,#ff7a45));display:grid;place-items:center;color:#fff;font-size:14px;flex-shrink:0}
+.settings-brand-icon{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--accent,#ff4757),var(--accent-2,#ff7a45));display:grid;place-items:center;color:#fff;flex-shrink:0}
+.settings-brand-icon svg{display:block;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .settings-nav-item{padding:9px 12px;cursor:pointer;border-radius:9px;color:var(--text-secondary,#a1a1aa);font-size:13px;font-weight:600;display:flex;align-items:center;gap:10px;user-select:none;transition:background-color .15s ease,color .15s ease;position:relative;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .settings-nav-item:hover{background:var(--bg-tertiary,#27272a);color:var(--text-color,#f4f4f5)}
 .settings-nav-item.active{background:rgba(255,71,87,.14);color:var(--accent,#ff4757)}
@@ -195,10 +227,12 @@ html.reduce-effects .sp-group-body{transition:none;contain:none;content-visibili
 #settings-lock-dialog h3{margin:0 0 8px;font-size:16px}
 #settings-lock-dialog p{color:var(--text-secondary,#a1a1aa);font-size:12px;margin:0 0 12px}
 #settings-lock-error{min-height:16px;color:#f28b82;font-size:11px;margin-top:6px}
-.sp-toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--bg-secondary,#18181b);border:1px solid var(--border-color,#27272a);color:var(--text-color,#f4f4f5);padding:10px 16px;border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.4);font-size:12.5px;z-index:100005;opacity:0;transition:opacity .2s ease,transform .2s ease;pointer-events:none;max-width:90vw;text-align:center}
-.sp-toast.visible{opacity:1;transform:translateX(-50%) translateY(0)}
+.sp-toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--bg-secondary,#18181b);border:1px solid var(--border-color,#27272a);color:var(--text-color,#f4f4f5);padding:7px 8px 7px 14px;border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.4);font-size:12.5px;z-index:100005;opacity:0;transition:opacity .2s ease,transform .2s ease;pointer-events:none;max-width:90vw;text-align:center;display:flex;align-items:center;gap:12px}
+.sp-toast.visible{opacity:1;transform:translateX(-50%) translateY(0);pointer-events:auto}
 .sp-toast.error{border-color:#f28b82;color:#ffd7e0}
 .sp-toast.success{border-color:#81c995;color:#d1fae5}
+.sp-toast-close{flex:0 0 28px;width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:18px;line-height:1;cursor:pointer}
+.sp-toast-close:hover{background:var(--hover,#27272a)}
 #fps-display{position:fixed!important;inset:auto auto 10px 10px!important;display:none;box-sizing:border-box;width:max-content!important;height:auto!important;min-width:0!important;min-height:0!important;max-width:calc(100vw - 20px)!important;max-height:48px!important;overflow:hidden;contain:layout paint style;z-index:999999;align-items:center;gap:7px;padding:4px 8px;border:1px solid var(--border-color,#27272a);border-radius:8px;background:var(--fps-background,rgba(0,0,0,.7));color:#fff;font:600 11px/1.2 ui-monospace,Consolas,monospace;white-space:nowrap;pointer-events:none;box-shadow:0 3px 12px rgba(0,0,0,.18)}
 #fps-display[data-position="right"]{inset:auto 10px 10px auto!important}
 #fps-display span{color:#fff}
@@ -296,7 +330,7 @@ html.reduce-effects .sp-group-body{transition:none;contain:none;content-visibili
                         { id: 'restore-session', label: 'Çökme Sonrası Oturumu Geri Yükle', desc: 'Açık sekmelerin adreslerini bu cihazda sakla; Anka Web düzgün kapanmazsa pencereleri ve sekmeleri geri yükleme seçeneği göster. Gizli sekmeler kaydedilmez.', type: 'toggle', default: false },
                         { id: 'startup-page', label: 'Başlangıç Sayfası', desc: 'Tarayıcı açıldığında yüklenecek sayfayı seç', type: 'select', options: [{ val: 'home', name: 'Hız Çubuğu (Ana Sayfa)' }, { val: 'blank', name: 'Boş Sayfa' }, { val: 'custom', name: 'Özel adres' }], default: 'home' },
                         { id: 'startup-custom-url', label: 'Özel Başlangıç Adresi', desc: 'Başlangıç sayfasında "Özel adres" seçiliyken kullanılır; yalnızca HTTP ve HTTPS adresleri desteklenir', type: 'text', placeholder: 'https://ornek.com', default: '' },
-                        { id: 'system-pages-mode', label: 'Sistem Sayfaları', desc: 'Ayarlar, yardım, indirilenler ve geçmiş açılma biçimi', type: 'select', options: [{ val: 'panel', name: 'Ortadaki panelde' }, { val: 'tab', name: 'Yeni sekmede' }], default: 'panel' },
+                        { id: 'system-pages-mode', label: 'Sistem Sayfaları', desc: 'Ayarlar, yardım, indirilenler ve geçmiş açılma biçimi', type: 'select', options: [{ val: 'panel', name: 'Ortadaki panelde' }, { val: 'tab', name: 'Yeni sekmede' }], default: 'tab' },
                         { id: 'show-crash-reports', label: 'Çökme Raporları', desc: 'Çökme durumunda hata raporu oluştur (kişisel veri toplamaz)', type: 'toggle', default: false }
                     ]
                 },
@@ -477,7 +511,8 @@ id: 'gorunum-dil-paketleri',
                     icon: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>',
                     items: [
                         { id: 'sidebar-side', label: 'Sol Menü Konumu', desc: 'Araç menüsünü pencerenin soluna veya sağına taşı', type: 'select', options: [{ val: 'left', name: 'Sol' }, { val: 'right', name: 'Sağ' }], default: 'left' },
-                        { id: 'side-panel-side', label: 'Yan Panel Konumu', desc: 'Yer imi, geçmiş ve sabitlenmiş yan panelleri ana içeriğin solunda veya sağında göster', type: 'select', options: [{ val: 'left', name: 'Sol' }, { val: 'right', name: 'Sağ' }], default: 'right' },
+                        { id: 'sidebar-visible', label: 'Sol Menüyü Göster', desc: 'Araç simgelerinin bulunduğu yan menüyü göster veya gizle', type: 'toggle', default: true },
+                        { id: 'sidebar-background', label: 'Sol Menü Arka Planı', desc: 'Yan menünün arka planını ve kenarlığını göster', type: 'toggle', default: true },
                         { id: 'movable-menus', label: 'Menüleri Taşı', desc: 'Ayarlar, yardım ve araç panellerini başlıklarından sürükleyerek taşı; çizim menüsü her zaman taşınabilir', type: 'toggle', default: false },
                         { id: 'save-menu-positions', label: 'Menü Konumlarını Kaydet', desc: 'Taşıdığınız menülerin konumlarını bu cihazda sakla ve sonraki açılışta geri yükle', type: 'toggle', default: true },
                         { id: 'bookmarks-bar', label: 'Yer İmleri Çubuğu', desc: 'Çubuğu otomatik göster, sürekli açık tut veya gizle', type: 'select', options: [{ val: 'auto', name: 'Otomatik' }, { val: 'always', name: 'Her zaman' }, { val: 'never', name: 'Gizle' }], default: 'auto' },
@@ -533,7 +568,7 @@ id: 'gorunum-dil-paketleri',
                         { id: 'track-protect', label: 'İzleyici Koruması', desc: 'Gizliliğinizi tehlikeye atan çerezleri ve izleyicileri engelle', type: 'toggle', default: true },
                         { id: 'https-only', label: 'Yalnızca HTTPS Modu', desc: 'Güvensiz HTTP bağlantılarını otomatik güvenli sürüme yükselt', type: 'toggle', default: true },
                         { id: 'do-not-track', label: 'Takip Etme İsteği', desc: 'Göz atma trafiğinizi web sitelerinden gizleyin', type: 'toggle', default: true },
-                        { id: 'block-third-party-cookies', label: 'Üçüncü Taraf Çerezlerini Engelle', desc: 'Siteler arası izlemeyi önlemek için üçüncü taraf çerezlerini reddet', type: 'toggle', default: true },
+                        { id: 'block-third-party-cookies', label: 'Üçüncü Taraf Çerezlerini Engelle', desc: 'Chromium’un yerleşik korumasıyla siteler arası çerez erişimini engeller. Değişiklik yeniden başlatmadan sonra uygulanır.', type: 'toggle', default: true },
                         { id: 'fingerprint-protection', label: 'Parmak İzi Koruması', desc: 'Canvas, WebGL ve font parmak izlerini rastgeleleştir', type: 'toggle', default: false },
                         { id: 'password-manager', label: 'Anka Web Parola Yöneticisi', desc: 'Parolaları işletim sisteminin şifrelemesiyle bu cihazda sakla. Yerel sistem kimlik doğrulaması hazır olmadığından otomatik doldurma güvenli biçimde kapalıdır.', type: 'toggle', default: false },
                         { id: 'password-manager-open', label: 'Kayıtlı Parolaları Yönet', desc: 'Kayıtları incele, sil ve yeni parola girerken yerel güvenlik denetimini gör. Parola verileri hiçbir denetim için ağa gönderilmez.', type: 'button', btnText: 'Parolaları Yönet', action: 'openPasswordManager' }
@@ -561,7 +596,8 @@ id: 'gorunum-dil-paketleri',
                     title: 'Hız',
                     icon: '<path d="M13 2L3 14h8l-1 8 10-12h-8z"/>',
                     items: [
-                        { id: 'hw-accel', label: 'Donanım Hızlandırma', desc: 'Değişiklik uygulama yeniden başlatıldığında etkinleşir', type: 'toggle', default: true },
+                        { id: 'performance-profile', label: 'Performans Profili', desc: 'Dengeli, bellek tasarrufu veya hız tercihlerini birlikte uygula; Özel mevcut ayarları korur', type: 'select', options: [{ val: 'custom', name: 'Özel' }, { val: 'balanced', name: 'Dengeli' }, { val: 'memory', name: 'Bellek Tasarrufu' }, { val: 'speed', name: 'Maksimum Hız' }], default: 'custom' },
+                        { id: 'hw-accel', label: 'Donanım Hızlandırma', desc: 'Performansı artırmak için varsayılan olarak açıktır; eski ekran sürücülerinde kapatılabilir. Değişiklik yeniden başlatınca etkinleşir', type: 'toggle', default: true },
                         { id: 'hardware-acceleration-override', label: 'WebGL Uyumluluk Modu', desc: 'GPU engel listesini yok sayar; yeniden başlatma gerekir', type: 'toggle', default: false },
                         { id: 'preload-pages', label: 'Sayfa Ön Yükleme', desc: 'Sık ziyaret edilen sayfaları önceden yükle', type: 'toggle', default: true },
                         { id: 'memory-saver', label: 'Bellek Tasarrufu', desc: 'Kullanılmayan sekmeleri askıya alarak bellekten tasarruf et', type: 'toggle', default: false },
@@ -571,6 +607,8 @@ id: 'gorunum-dil-paketleri',
                         { id: 'max-live-tabs', label: 'Canlı Sekme Sınırı', desc: 'Arka planda aynı anda çalışabilecek sekme sayısı', type: 'number', min: 1, max: 30, placeholder: '10', default: '10' },
                         { id: 'tab-sleep-minutes', label: 'Boşta Sekmeyi Uyut (dakika)', desc: 'Etkin olmayan sekmelerin uykuya alınma süresi; 0 ile kapatılır', type: 'number', min: 0, max: 1440, placeholder: '20', default: '20' },
                         { id: 'low-end-mode', label: 'Düşük Donanım Modu', desc: 'Görsel efektleri azaltıp düşük bellek ve işlemci kullanımını tercih et', type: 'toggle', default: false },
+                        { id: 'cpu-limit-percent', label: 'Arka Plan CPU Bütçesi', desc: 'Düşük değerlerde aynı anda canlı tutulan arka plan sekmelerini azaltır; 0 sınırsızdır', type: 'range', min: 0, max: 100, step: 5, default: '100' },
+                        { id: 'ram-limit-mb', label: 'Bellek Bütçesi (MB)', desc: 'JavaScript yığınını ve önbellek hedefini ayarlar; işletim sistemi seviyesinde kesin RAM kotası değildir', type: 'range', min: 256, max: 32768, step: 256, default: '4096' },
                         { id: 'fps-meter', label: 'FPS Göstergesi', desc: 'Anlık kare hızını ekranın köşesinde küçük bir etiket olarak göster', type: 'toggle', default: false },
                         { id: 'fps-limit', label: 'FPS Sınırlayıcı', desc: 'Web sayfalarının animasyon kare hızını sınırlar; arayüz ve video oynatımını etkilemez', type: 'select', options: [{ val: '0', name: 'Kapalı (ekran yenilemesine göre)' }, { val: '30', name: '30 FPS' }, { val: '45', name: '45 FPS' }, { val: '60', name: '60 FPS' }, { val: '90', name: '90 FPS' }, { val: '120', name: '120 FPS' }], default: '0' },
                         { id: 'system-monitor', label: 'Sistem Performans Göstergesi', desc: 'FPS yanında işletim sisteminin yaklaşık toplam CPU kullanımını göster', type: 'toggle', default: false },
@@ -579,6 +617,91 @@ id: 'gorunum-dil-paketleri',
                         { id: 'monitor-opacity', label: 'Gösterge Arka Plan Saydamlığı', desc: 'Etiket kutusunun arka plan opaklığını ayarla', type: 'range', min: 10, max: 100, step: 5, default: '70' },
                         { id: 'monitor-scale', label: 'Gösterge Boyutu', desc: 'FPS/CPU etiketinin metin ve boşluk ölçeğini ayarla', type: 'range', min: 80, max: 150, step: 5, default: '100' },
                         { id: 'game-mode', label: 'Oyuncu Modu', desc: 'Oyun için koyu tema ve daha düşük arayüz yükü uygula; kapatınca önceki tercihlerini geri yükle', type: 'toggle', default: false }
+                    ]
+                }
+            ]
+        },
+        ozellikMerkezi: {
+            title: 'Özellik Merkezi',
+            description: 'Gelişmiş gezinme, gizlilik, iş birliği ve yerel araç modülleri',
+            icon: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M19.1 4.9l-2.8 2.8M7.7 16.3l-2.8 2.8"/>',
+            groups: [
+                {
+                    id: 'ozellik-yasam',
+                    title: 'Akıllı ve Erişilebilirlik Modları',
+                    icon: '<path d="M12 3a9 9 0 1 0 9 9"/>',
+                    items: [
+                        { id: 'feature-live-translation', label: 'Eş Zamanlı Çeviri ve Transkript', desc: 'Video konuşmalarını yerel altyazı ve transkript olarak hazırlar', type: 'toggle', default: false },
+                        { id: 'feature-ai-writer', label: 'Yapay Zeka Yazma Yardımcısı', desc: 'Adres çubuğundan taslak, kod ve sosyal medya metni oluşturur', type: 'toggle', default: false },
+                        { id: 'feature-reading-v2', label: 'Okuma Modu v2', desc: 'Sade metin düzeni ve tarayıcı sesli okuma motorunu birleştirir', type: 'toggle', default: true },
+                        { id: 'feature-dyslexia', label: 'Disleksi Yazı Modu', desc: 'Daha ayrıştırılabilir yazı tipi ve satır düzeni uygular', type: 'toggle', default: false },
+                        { id: 'feature-adhd-focus', label: 'DEHB Odak Tüneli', desc: 'Yalnızca okunulan satırı vurgular ve odaklanmayı destekler', type: 'toggle', default: false },
+                        { id: 'feature-offline-pages', label: 'Çevrimdışı Sayfa Deposu', desc: 'Ziyaret edilen sayfaları cihazda saklayıp kesinti sonrası okunabilir kılar', type: 'toggle', default: false }
+                    ]
+                },
+                {
+                    id: 'ozellik-gizlilik',
+                    title: 'Gizlilik ve Oturum',
+                    icon: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+                    items: [
+                        { id: 'feature-cookie-cleanup', label: 'Agresif Çerez Yönetimi', desc: 'Zorunlu birinci parti çerezleri korur, izleme çerezlerini temizler', type: 'toggle', default: true },
+                        { id: 'feature-crypto-sandbox', label: 'Kriptografik Sekme İzolasyonu', desc: 'Sekme oturumlarını ayrı Chromium parçalarında çalıştırır', type: 'toggle', default: true },
+                        { id: 'feature-download-sandbox', label: 'İndirme Güvenlik Kontrolü', desc: 'Riski yüksek indirmeleri sandık aşamasına ve açmadan önce doğrulamaya geçirir', type: 'toggle', default: true },
+                        { id: 'feature-ephemeral-tabs', label: 'Kendini İmha Eden Sekmeler', desc: 'Gizli sekmeleri kapatırken oturum belleği ve sekme geçici verilerini temizler', type: 'toggle', default: false },
+                        { id: 'feature-passkey-manager', label: 'Passkey ve Donanım Anahtarı', desc: 'Desteklenen girişlerde Windows Hello ve cihaz TPM/Passkey akışını kullanır', type: 'toggle', default: false },
+                        { id: 'feature-pqc', label: 'Kuantum Sonrası Kripto Modülü', desc: 'Web Crypto arayüzünde desteklenen PQC algoritmalarını algılar ve güvenli yol seçer', type: 'toggle', default: false }
+                    ]
+                },
+                {
+                    id: 'ozellik-iscilik',
+                    title: 'Çalışma Alanı ve İş Birliği',
+                    icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16"/>',
+                    items: [
+                        { id: 'feature-workspaces', label: 'Çoklu Profil ve Workspaces', desc: 'İş, kişisel ve eğlence oturumlarını ayrı tarama verileriyle ayırır', type: 'toggle', default: true },
+                        { id: 'feature-cobrowse', label: 'Birlikte Gezinme', desc: 'Sekme durumunu ve ortak form etkileşimlerini güvenli odada senkronlar', type: 'toggle', default: false },
+                        { id: 'feature-tab-stream', label: 'Sekme Canlı Yayını', desc: 'Yerel ekran paylaşımı akışı ile desteklenen yayın hedeflerine bağlanır', type: 'toggle', default: false },
+                        { id: 'feature-p2p-files', label: 'P2P Dosya Paylaşımı', desc: 'WebRTC üzerinden doğrudan şifreli ve bulut bağımsız dosya aktarımı sağlar', type: 'toggle', default: false },
+                        { id: 'feature-comments', label: 'Sayfa Altı Yorum Katmanı', desc: 'Her sayfa için kişisel cihaz tabanlı not ve tartışma katmanı oluşturur', type: 'toggle', default: false }
+                    ]
+                },
+                {
+                    id: 'ozellik-web',
+                    title: 'Web, Medya ve Yerel Ağ',
+                    icon: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>',
+                    items: [
+                        { id: 'feature-web3-wallet', label: 'Web3 Cüzdanı', desc: 'dApp bağlantıları ve anahtarları için yerel cüzdan oturumunu yönetir', type: 'toggle', default: false },
+                        { id: 'feature-pip-controls', label: 'Gelişmiş Picture-in-Picture', desc: 'Video üstünde altyazı, hız, oynatma ve oynatma listesi kontrolleri sunar', type: 'toggle', default: true },
+                        { id: 'feature-video-upscale', label: 'Donanım Video Ölçekleme', desc: 'Tarayıcıın GPU katmanında desteklenen videolarda ölçekleme uygular', type: 'toggle', default: false },
+                        { id: 'feature-iot-control', label: 'Yerel Ağ ve IoT Kontrolü', desc: 'Aynı ağdaki onaylı cihazların LAN kontrolünü tek panelden gösterir', type: 'toggle', default: false },
+                        { id: 'feature-live-tracker', label: 'Canlı Fiyat ve Stok Takibi', desc: 'Seçilen sayfaları arka planda izleyip değişiklik bildirimi oluşturur', type: 'toggle', default: false },
+                        { id: 'feature-web-scraper', label: 'Canlı Web Kazıma', desc: 'Kullanıcı tarafından seçilen alanlardan yapılandırılmış veri çıkarır', type: 'toggle', default: false },
+                        { id: 'feature-voice-gestures', label: 'Ses ve Jest Kontrolü', desc: 'Sesli komut ve tarayıcı destekli hareket girişleri için kontrol katmanı açar', type: 'toggle', default: false },
+                        { id: 'feature-ar-viewer', label: '3D ve AR/VR Ön İzleme', desc: 'Dokunmatik 3D sahne ve AR/VR ekran simülasyonlarını açar; WebXR desteği ayrıca denetlenebilir', type: 'toggle', default: false },
+                        { id: 'feature-holographic-tabs', label: 'Holografik Sekme Düzeni', desc: 'Sekmeleri deneysel derinlikli çalışma alanı görünümünde düzenler', type: 'toggle', default: false }
+                    ]
+                },
+                {
+                    id: 'ozellik-yerel-yapay',
+                    title: 'Yerel Yapay Zeka ve DevTools',
+                    icon: '<path d="M9 4h6v16H9zM5 8h4M15 8h4M5 16h4M15 16h4"/><circle cx="12" cy="12" r="2"/>',
+                    items: [
+                        { id: 'feature-local-ai', label: 'Yerel GPU/NPU Modelleri', desc: 'WebGPU ve NPU destekli tarayıcı bağlamında yerel model çalıştırır', type: 'toggle', default: false },
+                        { id: 'feature-ai-agent', label: 'Kendi Kendine Çalışan Web Ajanı', desc: 'Yetkili eylemleri adım adım planlar ve kullanıcı onayıyla çalıştırır', type: 'toggle', default: false },
+                        { id: 'feature-devtools-ai', label: 'Gelişmiş AI DevTools', desc: 'CSS ve JavaScript hatalarını yerel olarak tarar, düzeltme önerir', type: 'toggle', default: false },
+                        { id: 'feature-clickbait-filter', label: 'Tıklama Tuzağı ve Haber Kontrolü', desc: 'Aşırı başlıkları sadeleştirir ve desteklenen kaynaklarla doğrulama notları ekler', type: 'toggle', default: true },
+                        { id: 'feature-language-level', label: 'Dinamik Dil ve Seviye Ayarlama', desc: 'Sayfa metnini seçilen dil seviyesine göre yeniden düzenler', type: 'toggle', default: false }
+                    ]
+                },
+                {
+                    id: 'ozellik-veri-ekonomi',
+                    title: 'Veri Deposu, Ağ ve İçerik Ekonomisi',
+                    icon: '<path d="M4 7h16v10H4z"/><path d="M8 11h8M8 15h5"/>',
+                    items: [
+                        { id: 'feature-solid-pod', label: 'Solid/Pod Veri Kasası', desc: 'Desteklenen sitelere oturum süresince sınırlı kişisel veri erişimi verir', type: 'toggle', default: false },
+                        { id: 'feature-dvpn', label: 'Merkeziyetsiz Gizlilik Ağı', desc: 'Desteklenen merkeziyetsiz rotalar üzerinden gizlilik ağı seçeneklerini bağlar', type: 'toggle', default: false },
+                        { id: 'feature-ad-swapping', label: 'Anlık Reklam Değiştirme', desc: 'Engellenen reklam alanlarını kullanıcı içeriği ve sanatsal görsellerle doldurur', type: 'toggle', default: false },
+                        { id: 'feature-attention-earn', label: 'Dikkat Ekonomisi', desc: 'Açık rıza ile anonim etkinlik özetini puan veya sadakat hesabıyla eşleştirir', type: 'toggle', default: false },
+                        { id: 'feature-content-tips', label: 'Mikro Bağış ve Abonelik', desc: 'İçerik üreticilerine küçük, kullanıcı kontrollü mikro ödemeler gönderir', type: 'toggle', default: false }
                     ]
                 }
             ]
@@ -593,10 +716,10 @@ id: 'gorunum-dil-paketleri',
                     title: 'Geliştirici',
                     icon: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
                     items: [
-                        { id: 'dev-tools-shortcut', label: 'Geliştirici Araçları', desc: 'Uygulama içi konsol ve element denetleyicisini etkinleştir', type: 'toggle', default: true },
+                        { id: 'dev-tools-shortcut', label: 'Geliştirici Araçları', desc: 'Uygulama içi konsol ve element denetleyicisini etkinleştir', type: 'toggle', default: false },
                         { id: 'experimental-features', label: 'Deneysel Özellikler', desc: 'Henüz kararlı olmayan deneysel özellikleri etkinleştir', type: 'toggle', default: false },
                         { id: 'cache-size-limit', label: 'Maksimum Önbellek (MB)', desc: 'Tarayıcı HTTP önbelleğinin boyut sınırı', type: 'number', min: 100, max: 5000, placeholder: '500', default: '500' },
-                        { id: 'developer-packs', label: 'Yerel Geliştirici Paketleri', desc: 'manifest.json bulunan güvenilir tarayıcı eklentilerini bu kullanıcı hesabı için yönet', type: 'button', btnText: 'Paketleri yönet ve manifest oluştur', action: 'openDeveloperPacks' }
+                        { id: 'developer-packs', label: 'Yerel Tarayıcı Uzantıları', desc: 'Windows, macOS ve Linux’ta uyumlu, açılmış Chromium uzantı klasörlerini yükler; Chrome API desteği Electron ile sınırlıdır', type: 'button', btnText: 'Uzantıları yönet', action: 'openDeveloperPacks' }
                     ]
                 },
                 {
@@ -620,6 +743,23 @@ id: 'gorunum-dil-paketleri',
                         { id: 'import-settings-btn', label: 'Ayar Dosyasını Yükle', desc: 'Bu cihazda güvenli biçimde şifrelenmiş .ankaconfig dosyasındaki ayarları parolasız yükle', type: 'button', btnText: 'Ayar Dosyasını Aç', action: 'importSettingsFromFile' },
                         { id: 'clear-i18n-cache', label: 'Çeviri Önbelleğini Temizle', desc: 'Otomatik çevirileri yeniden indirmek için önbelleği siler', type: 'button', btnText: 'Önbelleği Temizle', action: 'clearI18nCache' },
                         { id: 'clear-temp-data-btn', label: 'Anka Web Geçici Dosyalarını Temizle', desc: 'Önbellek, oturum ve AppData/Roaming altındaki tüm Anka Web verilerini siler. Uygulama kapatılır, temizlenir ve otomatik yeniden başlatılır.', type: 'button', btnText: 'Temizle ve Yeniden Başlat', action: 'clearTempDataAndRestart' }
+                    ]
+                }
+            ]
+        },
+        testTools: {
+            title: 'Test Araçları',
+            description: 'Uygulama kurtarma, performans sınırları ve güvenli depolama kontrolleri',
+            icon: '<path d="M9 3h6M10 3v6l-5.5 9.2A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-2.8L14 9V3M8 15h8"/>',
+            groups: [
+                {
+                    id: 'test-tools-runtime',
+                    title: 'Uygulama Tanılama',
+                    icon: '<path d="M12 3v4m0 10v4M3 12h4m10 0h4M5.6 5.6l2.8 2.8m7.2 7.2 2.8 2.8m0-12.8-2.8 2.8m-7.2 7.2-2.8 2.8"/><circle cx="12" cy="12" r="4"/>',
+                    items: [
+                        { id: 'test-crash-recovery', label: 'Kurtarma Ekranını Önizle', desc: 'Uygulamayı gerçekten çökertmeden kurtarma penceresini açar', type: 'button', btnText: 'Önizlemeyi Aç', action: 'testCrashRecovery' },
+                        { id: 'test-performance-limits', label: 'Sekme Limitlerini Denetle', desc: 'Bellek yöneticisini çalıştırır ve mevcut sekme sayılarını sınırlarla karşılaştırır', type: 'button', btnText: 'Denetle', action: 'testPerformanceLimits' },
+                        { id: 'test-encrypted-storage', label: 'Şifreli Depolamayı Denetle', desc: 'Parola deposunun işletim sistemi şifrelemesi kullanıp kullanamadığını kontrol eder', type: 'button', btnText: 'Depolamayı Sına', action: 'testEncryptedStorage' }
                     ]
                 }
             ]
@@ -648,8 +788,8 @@ id: 'gorunum-dil-paketleri',
     let hideTimer = 0;
     let currentTab = 'genel';
     let fpsFrameCount = 0;
-    let fpsLastTime = 0;
     let fpsAnimationId = 0;
+    let fpsSampleTimer = 0;
     let cpuRefreshTimer = 0;
     let fpsEl = null;
     let externalTimer = 0;
@@ -664,6 +804,8 @@ id: 'gorunum-dil-paketleri',
     let settingsHydrationStarted = false;
     let settingsHydrationFinished = false;
     const settingsEditedDuringHydration = new Set();
+    const settingSaveVersions = new Map();
+    const settingSavePromises = new Map();
 
     const domCache = {
         panel: null,
@@ -731,10 +873,16 @@ id: 'gorunum-dil-paketleri',
     }
 
     function findSetting(id) { return settingIndex[id] || null; }
+    function developerToolsEnabled() { return lsGet('set_dev-tools-shortcut') === 'true'; }
 
     function getDefault(s) {
-        if (s.id === 'ui-animations' || s.id === 'smooth-scrolling') return LOW_END ? false : s.default;
+        if (s.id === 'ui-animations') return reducedMQ.matches ? false : s.default;
+        if (s.id === 'smooth-scrolling') return LOW_END ? false : s.default;
         if (s.id === 'low-end-mode') return LOW_END;
+        if (s.id === 'preload-pages') return !LOW_END;
+        if (s.id === 'memory-saver') return LOW_END;
+        if (s.id === 'max-live-tabs') return LOW_END ? '4' : '8';
+        if (s.id === 'tab-sleep-minutes') return LOW_END ? '5' : '20';
         return s.default;
     }
 
@@ -782,6 +930,10 @@ id: 'gorunum-dil-paketleri',
 
     function panelToast(message, type) {
         if (lsGet('set_notifications') === 'false') return;
+        if (typeof window.showToast === 'function') {
+            window.showToast(message, type || 'info');
+            return;
+        }
         let el = document.getElementById('sp-toast');
         if (!el) {
             el = document.createElement('div');
@@ -789,7 +941,18 @@ id: 'gorunum-dil-paketleri',
             el.className = 'sp-toast';
             document.body.appendChild(el);
         }
-        el.textContent = message;
+        const text = document.createElement('span');
+        text.textContent = message;
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'sp-toast-close';
+        close.setAttribute('aria-label', 'Bildirimi kapat');
+        close.textContent = '×';
+        close.addEventListener('click', () => {
+            clearTimeout(el._timer);
+            el.classList.remove('visible');
+        }, { once: true });
+        el.replaceChildren(text, close);
         el.className = 'sp-toast ' + (type || '');
         void el.offsetWidth;
         el.classList.add('visible');
@@ -855,13 +1018,20 @@ id: 'gorunum-dil-paketleri',
         });
     }
 
-    function notifyMain(id, val) {
+    function notifyMain(id, val, onFailure) {
+        const profileId = window.ANKA_PROFILE_ID;
+        if (window.ANKA_PRIVATE_WINDOW ||
+            (window.ANKA_PROFILE_STORAGE_SCOPED && profileId && profileId !== 'default')) return;
         const api = window.electronAPI;
         const i = ipc();
         if (i && typeof i.invoke === 'function') {
-            i.invoke('save-app-setting:commit', { id, val }).then((result) => {
+            return i.invoke('save-app-setting:commit', { id, val }).then((result) => {
                 if (!result || !result.ok) throw new Error(result && result.error ? result.error : 'Ayar kaydedilemedi.');
             }).catch((err) => {
+                if (typeof onFailure === 'function') {
+                    try { onFailure(err); }
+                    catch (rollbackError) { console.error('Ayar geri alınamadı:', id, rollbackError); }
+                }
                 console.error('Ayar kalıcı olarak kaydedilemedi:', id, err);
                 toast('Ayar kaydedilemedi. Depolama alanını ve dosya izinlerini kontrol edin.', 'error');
             });
@@ -997,7 +1167,7 @@ id: 'gorunum-dil-paketleri',
 
     function applyIconGlyphs() {
         const targets = [
-            ...document.querySelectorAll('.side-btn i, .t-btn:not(#t-text), #open-external-btn, #downloads-btn')
+            ...document.querySelectorAll('.t-btn:not(#t-text), #open-external-btn, #downloads-btn')
         ];
         for (const target of targets) {
             if (target.querySelector('.icon-glyph')) continue;
@@ -1044,9 +1214,7 @@ id: 'gorunum-dil-paketleri',
         const currentMode = getStoredMode();
         if (currentMode === 'system' || currentMode === 'dark' || currentMode === 'light') {
             if (resolveTheme(currentMode) !== desiredMode) {
-                if (typeof window.applySetting === 'function' && typeof window.saveSetting === 'function') {
-                    window.saveSetting('theme-preset', desiredMode, true);
-                }
+                applyTheme(desiredMode, true);
             }
         }
         const nextHour = (hour + 1) % 24;
@@ -1141,19 +1309,16 @@ id: 'gorunum-dil-paketleri',
         return el;
     }
 
-    function updateFPS(now) {
+    function updateFPS() {
         fpsFrameCount++;
-        if (now - fpsLastTime >= 1000) {
-            if (!fpsEl || !fpsEl.isConnected) {
-                fpsEl = ensureFps();
-                if (fpsEl) syncPerformanceMonitor();
-            }
-            const fpsValue = fpsEl && fpsEl.querySelector('#fps-value');
-            if (fpsValue) fpsValue.textContent = 'FPS: ' + fpsFrameCount;
-            fpsFrameCount = 0;
-            fpsLastTime = now;
-        }
         fpsAnimationId = requestAnimationFrame(updateFPS);
+    }
+
+    function sampleFPS() {
+        if (!fpsEl || !fpsEl.isConnected) fpsEl = ensureFps();
+        const fpsValue = fpsEl && fpsEl.querySelector('#fps-value');
+        if (fpsValue) fpsValue.textContent = 'FPS: ' + fpsFrameCount;
+        fpsFrameCount = 0;
     }
 
     function updateSystemCpu() {
@@ -1205,11 +1370,15 @@ id: 'gorunum-dil-paketleri',
         updateMonitorPosition();
         if (fps && !fpsAnimationId) {
             fpsFrameCount = 0;
-            fpsLastTime = performance.now();
             fpsAnimationId = requestAnimationFrame(updateFPS);
         } else if (!fps && fpsAnimationId) {
             cancelAnimationFrame(fpsAnimationId);
             fpsAnimationId = 0;
+        }
+        if (fps && !fpsSampleTimer) fpsSampleTimer = window.setInterval(sampleFPS, 1000);
+        else if (!fps && fpsSampleTimer) {
+            clearInterval(fpsSampleTimer);
+            fpsSampleTimer = 0;
         }
         if (cpu && !cpuRefreshTimer) {
             updateSystemCpu();
@@ -1234,7 +1403,6 @@ id: 'gorunum-dil-paketleri',
             ['help-panel', root.querySelector('#help-panel'), '.help-header'],
             ['anka-site-info-panel', root.querySelector('#anka-site-info-panel'), 'strong'],
             ['anka-media-panel', root.querySelector('#anka-media-panel'), '[data-movable-handle]'],
-            ['xt-side', root.querySelector('#xt-side'), '.xt-side-head'],
             ['paint-menu', root.querySelector('#paint-menu'), '#paint-handle'],
             ['keyboard', root.querySelector('#keyboard'), '#kb-handle']
         ];
@@ -1248,7 +1416,8 @@ id: 'gorunum-dil-paketleri',
             }
         };
         const isMovable = () => lsGet('set_movable-menus') === 'true';
-        const isPanelMovable = (panel) => panel && (panel.id === 'paint-menu' || isMovable());
+        const isPanelMovable = (panel) => panel && (panel.id === 'paint-menu' ||
+            panel.id === 'settings-panel' || panel.id === 'help-panel' || isMovable());
         const shouldSave = () => lsGet('set_save-menu-positions') !== 'false';
         const resetPanel = (panel) => {
             if (!panel) return;
@@ -1290,7 +1459,7 @@ id: 'gorunum-dil-paketleri',
         };
         window.__ankaRefreshMovableMenus = refreshPanels;
         const restoreTree = (root) => {
-            if (root.nodeType === Node.ELEMENT_NODE && ['settings-panel', 'help-panel', 'anka-site-info-panel', 'anka-media-panel', 'xt-side', 'paint-menu', 'keyboard'].includes(root.id)) {
+            if (root.nodeType === Node.ELEMENT_NODE && ['settings-panel', 'help-panel', 'anka-site-info-panel', 'anka-media-panel', 'paint-menu', 'keyboard'].includes(root.id)) {
                 restore(root);
             }
             for (const [, panel] of getPanels(root)) {
@@ -1379,6 +1548,11 @@ id: 'gorunum-dil-paketleri',
     function applySetting(id, val) {
         const boolVal = val === true || val === 'true';
         const root = document.documentElement;
+        if (id.startsWith('feature-')) {
+            root.classList.toggle('anka-feature-' + id.slice(8), boolVal);
+            root.dataset[id.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = String(boolVal);
+            window.dispatchEvent(new CustomEvent('anka-feature-change', { detail: { id, value: val } }));
+        }
         if (id === 'fps-meter' || id === 'system-monitor' || id === 'monitor-position' || id === 'monitor-background' || id === 'monitor-opacity' || id === 'monitor-scale') {
             syncPerformanceMonitor();
         } else if (id === 'fps-limit') {
@@ -1438,9 +1612,20 @@ id: 'gorunum-dil-paketleri',
                 }
             }
             if (typeof window.__ankaRefreshMovableMenus === 'function') window.__ankaRefreshMovableMenus();
-        } else if (id === 'side-panel-side') {
-            root.dataset.sidePanelSide = val === 'left' ? 'left' : 'right';
-            if (typeof window.applyChromeLayout === 'function') window.applyChromeLayout();
+        } else if (id === 'sidebar-visible') {
+            document.body.classList.toggle('sidebar-hidden', !boolVal);
+            const toggle = document.getElementById('sidebar-collapse-btn');
+            if (toggle) {
+                const hidden = !boolVal;
+                const collapsed = hidden || document.body.classList.contains('sidebar-collapsed');
+                const label = hidden ? 'Sol menüyü göster' : collapsed ? 'Sol menüyü aç' : 'Sol menüyü daralt';
+                toggle.setAttribute('aria-pressed', String(collapsed));
+                toggle.setAttribute('aria-label', label);
+                toggle.title = label;
+            }
+            requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+        } else if (id === 'sidebar-background') {
+            root.dataset.sidebarBackground = boolVal ? 'on' : 'off';
         } else if (['sidebar-side', 'bookmarks-bar', 'show-home-btn', 'tab-memory', 'page-zoom'].includes(id)) {
             if (typeof window.applyChromeLayout === 'function') window.applyChromeLayout();
         } else if (id === 'touch-mode') {
@@ -1448,9 +1633,9 @@ id: 'gorunum-dil-paketleri',
         } else if (id === 'low-end-mode') {
             if (typeof window.setPaintPerformanceMode === 'function') window.setPaintPerformanceMode(boolVal);
             setToggleClass('perf-lite', boolVal || !!(window.ANKA_ENV && window.ANKA_ENV.lowEnd));
-            setToggleClass('reduce-effects', boolVal || lsGet('set_ui-animations') === 'false');
+            setToggleClass('reduce-effects', lsGet('set_ui-animations') === 'false');
             if (typeof window.__ankaApplyLimits === 'function') window.__ankaApplyLimits();
-        } else if (id === 'max-live-tabs' || id === 'tab-sleep-minutes' || id === 'memory-saver' || id === 'smart-tab-manager' || id === 'disk-backed-tab-saver') {
+        } else if (id === 'max-live-tabs' || id === 'cpu-limit-percent' || id === 'tab-sleep-minutes' || id === 'memory-saver' || id === 'smart-tab-manager' || id === 'disk-backed-tab-saver') {
             if (typeof window.__ankaApplyLimits === 'function') window.__ankaApplyLimits();
         } else if (id === 'compact-tabs') {
             root.classList.toggle('compact-tabs', boolVal);
@@ -1469,8 +1654,10 @@ id: 'gorunum-dil-paketleri',
         } else if (id === 'sidebar-help-button') {
             const helpButton = document.getElementById('btn-help');
             if (helpButton) helpButton.hidden = !boolVal;
-        } else if (id === 'quick-menu-help' || id === 'quick-menu-groups' || id === 'quick-menu-window-name' || id === 'quick-menu-copy-page-url' || id === 'quick-menu-site-shortcut') {
-            if (typeof window.refreshQuickActionsMenu === 'function') window.refreshQuickActionsMenu();
+        } else if (id === 'dev-tools-shortcut') {
+            const testNav = domCache.panel && domCache.panel.querySelector('[data-tab="testTools"]');
+            if (testNav) testNav.hidden = !boolVal;
+            if (!boolVal && currentTab === 'testTools') renderTab('gelismis');
         } else if (id === 'search-suggestions') {
             root.dataset.searchSuggestions = boolVal ? 'on' : 'off';
         } else if (id === 'school-mode') {
@@ -1518,6 +1705,8 @@ id: 'gorunum-dil-paketleri',
         }
         const s = findSetting(id);
         const isToggle = !!s && s.type === 'toggle';
+        const previousStored = lsGet('set_' + id);
+        const previousThemeSelection = id === 'theme-preset' ? lsGet('set_theme-preset-selected') : null;
         let out;
         if (isToggle) out = val === true || val === 'true' ? 'true' : 'false';
         else {
@@ -1532,9 +1721,35 @@ id: 'gorunum-dil-paketleri',
         if (id === 'theme-preset') lsSet('set_theme-preset-selected', 'true');
         if (settingsHydrationStarted && !settingsHydrationFinished) settingsEditedDuringHydration.add(id);
         applySetting(id, out);
+        if (id === 'performance-profile' && PERFORMANCE_PROFILES[out]) {
+            const profile = PERFORMANCE_PROFILES[out];
+            const locked = [];
+            for (const [profileId, profileValue] of Object.entries(profile)) {
+                if (isLocked(profileId)) {
+                    locked.push(profileId);
+                    continue;
+                }
+                saveSetting(profileId, profileValue);
+            }
+            if (locked.length) toast('Bazı performans ayarları Okul Modu tarafından kilitli olduğundan uygulanmadı.', 'error');
+        }
         if (s) refreshControl(id, s);
         const persisted = isToggle && id === 'game-mode' ? lsGet('set_game-mode') === 'true' : out === 'true';
-        notifyMain(id, isToggle ? persisted : out);
+        const saveVersion = (settingSaveVersions.get(id) || 0) + 1;
+        settingSaveVersions.set(id, saveVersion);
+        const savePromise = notifyMain(id, isToggle ? persisted : out, () => {
+            if (settingSaveVersions.get(id) !== saveVersion || lsGet('set_' + id) !== out) return;
+            if (previousStored === null) lsRemove('set_' + id);
+            else lsSet('set_' + id, previousStored);
+            if (id === 'theme-preset') {
+                if (previousThemeSelection === null) lsRemove('set_theme-preset-selected');
+                else lsSet('set_theme-preset-selected', previousThemeSelection);
+            }
+            if (s) applySetting(id, previousStored === null ? getDefault(s) : previousStored);
+            if (s) refreshControl(id, s);
+            refreshChangedIndicators();
+        });
+        if (savePromise && typeof savePromise.then === 'function') settingSavePromises.set(id, savePromise);
         if (changed && (id === 'restore-session' || id === 'disk-backed-tab-saver')) {
             window.dispatchEvent(new Event('anka:session-storage-setting-changed'));
         }
@@ -1853,6 +2068,7 @@ id: 'gorunum-dil-paketleri',
 
     async function renderTab(catKey) {
         if (!domCache.body) return;
+        if (catKey === 'testTools' && !developerToolsEnabled()) catKey = 'gelismis';
         currentTab = catKey;
         if (domCache.panel) {
             if (!domCache.navItems) domCache.navItems = domCache.panel.querySelectorAll('.settings-nav-item[data-tab]');
@@ -1891,6 +2107,7 @@ id: 'gorunum-dil-paketleri',
             const grouped = {};
             const order = [];
             for (const g in SETTINGS_DATA) {
+                if (g === 'testTools' && !developerToolsEnabled()) continue;
                 for (const group of SETTINGS_DATA[g].groups) {
                     for (const s of group.items) {
                         if (matchesQueryDeep(s)) {
@@ -2065,6 +2282,7 @@ id: 'gorunum-dil-paketleri',
                 group: 'modal',
                 isOpen: () => panelOpen,
                 close: () => { if (panelOpen) toggleSettings(); },
+                dismissOnOutside: false,
                 dismissOnEscape: false
             });
         }
@@ -2087,6 +2305,7 @@ id: 'gorunum-dil-paketleri',
         const navHTML = (() => {
             let html = '';
             for (const key in SETTINGS_DATA) {
+                if (key === 'testTools' && !developerToolsEnabled()) continue;
                 const cat = SETTINGS_DATA[key];
                 const count = getNavCount(key);
                 html += `<div class="settings-nav-item${key === 'genel' ? ' active' : ''}" data-tab="${key}"><span class="nav-icon"><svg viewBox="0 0 24 24">${cat.icon || ''}</svg></span><span class="nav-label">${esc(t(cat.title))}</span><span class="nav-count" style="display:${count > 0 ? '' : 'none'}">${count}</span></div>`;
@@ -2103,7 +2322,7 @@ id: 'gorunum-dil-paketleri',
 <div id="settings-panel" role="dialog" aria-modal="true" aria-label="Ayarlar">
   <div class="settings-layout">
     <div class="settings-sidebar">
-      <div class="settings-brand"><div class="settings-brand-icon">⚙</div><div>${esc(t('Ayarlar'))}</div></div>
+      <div class="settings-brand"><div class="settings-brand-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4m4 0h8M4 12h8m4 0h4M4 18h3m4 0h9"/><circle cx="10" cy="6" r="2"/><circle cx="14" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></svg></div><div>${esc(t('Ayarlar'))}</div></div>
       <button type="button" class="settings-guide-button" id="settings-feature-guide">${esc(t('Tüm özellikleri tanıt'))}</button>
       ${navHTML}
     </div>
@@ -3400,9 +3619,9 @@ async function downloadLanguagePack(lang) {
         const managerTexts = [
             'Yerel geliştirici paketleri',
             'Paket yönetimi bu ortamda kullanılamıyor.',
-            'Paketler yalnızca bu kullanıcı hesabında çalışır. Yüklediğiniz eklenti ziyaret ettiğiniz sayfalardaki verileri okuyabilir veya değiştirebilir. Kaynağına güvenmediğiniz dosyaları yüklemeyin; yönetici izni gerekmez.',
+            'Klasörden yüklenen yerel uzantılar bu kullanıcı hesabında çalışır. CRX/Chrome Web Store yüklemesi desteklenmez ve Electron tüm Chrome API’lerini sunmaz. Uzantılar ziyaret ettiğiniz sayfalardaki verileri okuyabilir veya değiştirebilir; yalnızca güvendiğiniz kaynakları yükleyin.',
             'İlk paketi nasıl oluştururum?',
-            'Yeni bir klasör oluşturun. Aşağıdaki JSON içeriğini manifest.json adıyla kaydedin, aynı klasöre content.js ekleyin ve yalnızca ihtiyaç duyduğunuz site adresini matches/host_permissions alanına yazın. Sonra “Paket ekle” ile bu klasörü seçin. Anka Web, Electron ile uyumlu temel manifest özelliklerini destekler; Chrome API’lerinin tümü desteklenmeyebilir.',
+            'Yeni bir klasör oluşturun. Aşağıdaki JSON içeriğini manifest.json adıyla kaydedin, aynı klasöre content.js ekleyin ve yalnızca ihtiyaç duyduğunuz site adresini matches/host_permissions alanına yazın. Sonra “Paket ekle” ile bu klasörü seçin. Anka Web, Electron ile uyumlu manifest özelliklerini destekler; Chrome API’lerinin tümü desteklenmeyebilir. CRX dosyası ve Chrome Web Store kurulumu desteklenmez.',
             'Manifest şablonunu kopyala',
             'Kopyalama izni yok. Şablonu seçip kopyalayabilirsiniz.',
             'Manifest şablonu panoya kopyalandı.',
@@ -3420,8 +3639,6 @@ async function downloadLanguagePack(lang) {
             'Paket yüklenemedi. manifest.json içindeki dosya yollarını ve Electron uyumluluğunu kontrol edin.',
             'save-failed',
             'Paket yüklenmedi; kalıcı paket listesi kaydedilemedi.',
-            'unsupported-platform',
-            'Bu platformda yerel paket yükleme desteklenmiyor.',
             'Paket ekleme iptal edildi.',
             'Kapat',
             'Bazı değişiklikler için sekmeyi yenileyin.',
@@ -3446,7 +3663,7 @@ async function downloadLanguagePack(lang) {
         title.textContent = localized('Yerel geliştirici paketleri');
         title.style.cssText = 'margin:0 0 6px;font-size:20px';
         const description = document.createElement('p');
-        description.textContent = localized('Paketler yalnızca bu kullanıcı hesabında çalışır. Yüklediğiniz eklenti ziyaret ettiğiniz sayfalardaki verileri okuyabilir veya değiştirebilir. Kaynağına güvenmediğiniz dosyaları yüklemeyin; yönetici izni gerekmez.');
+        description.textContent = localized('Klasörden yüklenen yerel uzantılar bu kullanıcı hesabında çalışır. CRX/Chrome Web Store yüklemesi desteklenmez ve Electron tüm Chrome API’lerini sunmaz. Uzantılar ziyaret ettiğiniz sayfalardaki verileri okuyabilir veya değiştirebilir; yalnızca güvendiğiniz kaynakları yükleyin.');
         description.style.cssText = 'font-size:13px;line-height:1.55;opacity:.76';
         const list = document.createElement('div');
         list.style.cssText = 'display:grid;gap:8px;margin:14px 0';
@@ -3595,7 +3812,6 @@ async function downloadLanguagePack(lang) {
                         'manifest-invalid': localized('Klasörde geçerli manifest.json bulunamadı. Sürüm 2 veya 3 ve geçerli ad/sürüm alanları gerekir.'),
                         'load-failed': localized('Paket yüklenemedi. manifest.json içindeki dosya yollarını ve Electron uyumluluğunu kontrol edin.'),
                         'save-failed': localized('Paket yüklenmedi; kalıcı paket listesi kaydedilemedi.'),
-                        'unsupported-platform': localized('Bu platformda yerel paket yükleme desteklenmiyor.')
                     };
                     status.textContent = errors[result.error] || localized('Paket yüklenemedi.');
                 } else {
@@ -3708,6 +3924,53 @@ async function downloadLanguagePack(lang) {
             copySystemInfo();
         } else if (action === 'showSystemInfo') {
             showSystemInfoDialog();
+        } else if (action === 'testCrashRecovery') {
+            try {
+                const api = ipc();
+                if (!api || typeof api.invoke !== 'function') throw new Error('Uygulama bağlantısı kullanılamıyor.');
+                const result = await api.invoke('developer-test:crash-recovery');
+                if (!result || !result.ok) throw new Error('Kurtarma önizlemesi açılamadı.');
+                panelToast('Kurtarma ekranı önizlemesi açıldı.', 'success');
+            } catch (err) {
+                console.error('Kurtarma ekranı testi başarısız:', err);
+                panelToast(err.message || 'Kurtarma önizlemesi açılamadı.', 'error');
+            }
+        } else if (action === 'testPerformanceLimits') {
+            if (typeof window.__ankaApplyLimits !== 'function') {
+                panelToast('Sekme limitleri bu pencerede kullanılamıyor.', 'error');
+                return;
+            }
+            window.__ankaApplyLimits();
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            const tabs = Array.from(document.querySelectorAll('.tab'));
+            const live = tabs.filter((tab) => !tab.classList.contains('sleeping')).length;
+            const maxTabs = Number.parseInt(lsGet('set_max-tabs') || '10', 10);
+            const configuredLive = Number.parseInt(lsGet('set_max-live-tabs') || '8', 10);
+            const cpuPercent = Number.parseInt(lsGet('set_cpu-limit-percent') || '100', 10);
+            const liveLimit = Number.isFinite(cpuPercent) && cpuPercent > 0 && cpuPercent < 100
+                ? Math.max(1, Math.floor(configuredLive * cpuPercent / 100))
+                : configuredLive;
+            const passed = tabs.length <= maxTabs && live <= liveLimit;
+            panelToast(
+                `Sekmeler ${tabs.length}/${maxTabs} · Canlı ${live}/${liveLimit}${passed ? ' · Limitler uygun' : ' · Sınır aşıldı'}`,
+                passed ? 'success' : 'error'
+            );
+        } else if (action === 'testEncryptedStorage') {
+            try {
+                const api = ipc();
+                if (!api || typeof api.invoke !== 'function') throw new Error('Uygulama bağlantısı kullanılamıyor.');
+                const result = await api.invoke('developer-test:secure-storage');
+                if (!result || !result.ok) throw new Error('Depolama denetimi yapılamadı.');
+                panelToast(
+                    result.encryptedStorageAvailable
+                        ? 'İşletim sistemi şifreli depolaması kullanılabilir.'
+                        : 'Şifreli depolama kullanılamıyor; yeni parola kaydı güvenli değil.',
+                    result.encryptedStorageAvailable ? 'success' : 'error'
+                );
+            } catch (err) {
+                console.error('Şifreli depolama testi başarısız:', err);
+                panelToast(err.message || 'Depolama denetimi yapılamadı.', 'error');
+            }
         }
     }
 
@@ -3741,39 +4004,40 @@ async function downloadLanguagePack(lang) {
             if (!result || !result.ok) { panelToast((result && result.error) || t('Uygulama verileri sıfırlanamadı.'), 'error'); return; }
         }
         try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}
-        location.reload();
+        const reloadUrl = new URL(location.href);
+        reloadUrl.searchParams.delete('recovery');
+        reloadUrl.searchParams.delete('recoveryRestore');
+        location.replace(reloadUrl.href);
     }
 
     const UPDATE_NOTIFY_CSS = `
-#anka-update-notify{position:fixed;right:20px;bottom:20px;width:min(360px,calc(100vw - 32px));box-sizing:border-box;background:var(--bg-secondary,#18181b);color:var(--text-color,#f4f4f5);border:1px solid var(--border-color,#27272a);border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.45);padding:16px;z-index:999999;font-family:'Segoe UI',system-ui,sans-serif;display:none;flex-direction:column;gap:10px;transform:translateY(24px) scale(.94);opacity:0;transition:transform .32s cubic-bezier(.16,1,.3,1),opacity .32s cubic-bezier(.16,1,.3,1);will-change:transform,opacity}
-#anka-update-notify.show{display:flex;transform:none;opacity:1}
-#anka-update-notify.hiding{transform:translateY(24px) scale(.94);opacity:0}
-#anka-update-notify .aun-head{display:flex;align-items:center;gap:10px}
-#anka-update-notify .aun-icon{flex:0 0 36px;width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--accent,#ff4757),#ff7a45);display:grid;place-items:center;color:#fff;position:relative}
-#anka-update-notify .aun-icon::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;border-radius:10px;border:2px solid var(--accent,#ff4757);opacity:0;animation:aun-ring 1.8s ease-out infinite}
-#anka-update-notify .aun-icon svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;position:relative;z-index:1}
-#anka-update-notify .aun-title{font-size:14px;font-weight:700;line-height:1.3}
-#anka-update-notify .aun-version{font-size:11px;color:var(--text-secondary,#a1a1aa);font-variant-numeric:tabular-nums}
-#anka-update-notify .aun-notes{font-size:12px;color:var(--text-secondary,#a1a1aa);max-height:76px;overflow:auto;white-space:pre-wrap;word-break:break-word;padding:8px 10px;background:var(--bg-primary,#121214);border-radius:8px;display:none}
-#anka-update-notify .aun-notes.visible{display:block}
-#anka-update-notify .aun-actions{display:flex;gap:8px}
-#anka-update-notify .aun-btn{flex:1;min-height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--border-color,#27272a);background:transparent;color:inherit;font:inherit;font-weight:600;font-size:12px;cursor:pointer;touch-action:manipulation;transition:background-color .15s,transform .1s,filter .15s}
+#anka-update-notify{position:fixed;right:16px;right:max(16px,env(safe-area-inset-right,0px));bottom:16px;bottom:max(16px,env(safe-area-inset-bottom,0px));width:min(390px,calc(100vw - 32px));box-sizing:border-box;background:var(--bg-secondary,#18181b);color:var(--text-color,#f4f4f5);border:1px solid var(--border-color,#27272a);border-radius:16px;box-shadow:0 18px 48px rgba(0,0,0,.4);padding:18px;z-index:999999;font-family:'Segoe UI',system-ui,sans-serif;display:flex;flex-direction:column;gap:16px;visibility:hidden;pointer-events:none;transform:translateY(12px);opacity:0;transition:transform .2s ease,opacity .2s ease,visibility 0s linear .2s}
+#anka-update-notify.show{visibility:visible;pointer-events:auto;transform:none;opacity:1;transition-delay:0s}
+#anka-update-notify.hiding{transform:translateY(12px);opacity:0}
+#anka-update-notify .aun-head{display:flex;align-items:center;gap:12px;min-width:0}
+#anka-update-notify .aun-icon{flex:0 0 42px;width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,var(--accent,#ff4757),#ff7a45);display:grid;place-items:center;color:#fff}
+#anka-update-notify .aun-icon svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#anka-update-notify .aun-heading{flex:1;min-width:0}
+#anka-update-notify .aun-title{font-size:15px;font-weight:750;line-height:1.3}
+#anka-update-notify .aun-version{margin-top:4px;font-size:12px;color:var(--text-secondary,#a1a1aa);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#anka-update-notify .aun-close{width:44px;height:44px;flex:0 0 44px;display:grid;place-items:center;padding:0;border:1px solid transparent;border-radius:11px;background:transparent;color:var(--text-secondary,#a1a1aa);cursor:pointer;touch-action:manipulation}
+#anka-update-notify .aun-close:hover{background:var(--bg-tertiary,#27272a);color:inherit}
+#anka-update-notify .aun-close svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+#anka-update-notify .aun-message{margin:0;color:var(--text-secondary,#a1a1aa);font-size:12px;line-height:1.5}
+#anka-update-notify .aun-actions{display:flex;gap:9px}
+#anka-update-notify .aun-btn{flex:1;min-height:46px;padding:0 13px;border-radius:10px;border:1px solid var(--border-color,#27272a);background:transparent;color:inherit;font:inherit;font-weight:650;font-size:12px;cursor:pointer;touch-action:manipulation;transition:background-color .15s,transform .1s,filter .15s}
 #anka-update-notify .aun-btn:hover{background:var(--bg-tertiary,#27272a)}
-#anka-update-notify .aun-btn:active{transform:scale(.96)}
-#anka-update-notify .aun-btn.primary{flex:1.4;background:var(--accent,#ff4757);border-color:transparent;color:#fff}
+#anka-update-notify .aun-btn:active{transform:scale(.98)}
+#anka-update-notify .aun-btn.primary{background:var(--accent,#ff4757);border-color:transparent;color:#fff}
 #anka-update-notify .aun-btn.primary:hover{filter:brightness(1.08)}
-#anka-update-notify .aun-status{font-size:11px;color:var(--text-secondary,#a1a1aa);display:none}
-#anka-update-notify .aun-status.visible{display:block}
-#anka-update-notify .aun-progress{height:4px;background:var(--bg-tertiary,#27272a);border-radius:2px;overflow:hidden;display:none}
-#anka-update-notify .aun-progress.visible{display:block}
-#anka-update-notify .aun-progress-bar{height:100%;width:100%;background:linear-gradient(90deg,var(--accent,#ff4757),#ff7a45);transform-origin:left;transform:scaleX(0);transition:transform .2s ease-out}
-@keyframes aun-ring{0%{transform:scale(1);opacity:.55}100%{transform:scale(1.55);opacity:0}}
-@media (prefers-reduced-motion:reduce){#anka-update-notify,#anka-update-notify .aun-icon::after{transition:none!important;transform:none!important;animation:none!important}}
+#anka-update-notify .aun-status{font-size:12px;color:var(--text-secondary,#a1a1aa);line-height:1.45}
+#anka-update-notify .aun-status:empty{display:none}
+#anka-update-notify [hidden]{display:none!important}
+@media(max-width:480px){#anka-update-notify{right:10px;right:max(10px,env(safe-area-inset-right,0px));bottom:10px;bottom:max(10px,env(safe-area-inset-bottom,0px));width:calc(100vw - 20px);padding:15px;border-radius:14px}#anka-update-notify .aun-actions{gap:7px}#anka-update-notify .aun-btn{padding:0 9px}}
+@media(prefers-reduced-motion:reduce){#anka-update-notify{transition:none!important;transform:none!important}}
 `;
 
     let updateNotifyEl = null;
-    let updateNotifyTimer = 0;
-    let updateNotifyHover = false;
     let updateNotifyData = null;
 
     function ensureUpdateNotifyStyles() {
@@ -3789,9 +4053,10 @@ async function downloadLanguagePack(lang) {
         ensureUpdateNotifyStyles();
         const el = document.createElement('div');
         el.id = 'anka-update-notify';
-        el.setAttribute('role', 'status');
+        el.setAttribute('role', 'region');
+        el.setAttribute('aria-label', t('Yeni Güncelleme Bulundu'));
         el.setAttribute('aria-live', 'polite');
-        el.innerHTML = '<div class="aun-head"><div class="aun-icon"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></div><div><div class="aun-title">' + esc(t('Yeni Güncelleme Bulundu')) + '</div><div class="aun-version" id="aun-version"></div></div></div><div class="aun-notes" id="aun-notes"></div><div class="aun-status" id="aun-status"></div><div class="aun-progress" id="aun-progress"><div class="aun-progress-bar" id="aun-progress-bar"></div></div><div class="aun-actions" id="aun-actions"><button class="aun-btn" type="button" data-action="later">' + esc(t('Daha Sonra')) + '</button><button class="aun-btn primary" type="button" data-action="update">' + esc(t('Güncelle')) + '</button></div>';
+        el.innerHTML = '<div class="aun-head"><div class="aun-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></div><div class="aun-heading"><div class="aun-title">' + esc(t('Yeni Güncelleme Bulundu')) + '</div><div class="aun-version" id="aun-version"></div></div><button class="aun-close" type="button" data-action="later" aria-label="' + esc(t('Kapat')) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><p class="aun-message">' + esc(t('Güncelleme indirilmeye hazır. İndirme sırasında ilerleme ve hız değerleri gösterilir.')) + '</p><div class="aun-status" id="aun-status" role="status"></div><div class="aun-actions" id="aun-actions"><button class="aun-btn" type="button" data-action="later">' + esc(t('Daha Sonra')) + '</button><button class="aun-btn primary" type="button" data-action="update">' + esc(t('Güncelle')) + '</button></div>';
         document.body.appendChild(el);
         el.addEventListener('click', (e) => {
             const btn = e.target.closest('[data-action]');
@@ -3799,16 +4064,8 @@ async function downloadLanguagePack(lang) {
             if (btn.dataset.action === 'later') hideUpdateNotify();
             else if (btn.dataset.action === 'update') startUpdateFromNotify();
         });
-        el.addEventListener('mouseenter', () => { updateNotifyHover = true; clearTimeout(updateNotifyTimer); });
-        el.addEventListener('mouseleave', () => { updateNotifyHover = false; scheduleUpdateNotifyClose(); });
         updateNotifyEl = el;
         return el;
-    }
-
-    function scheduleUpdateNotifyClose() {
-        clearTimeout(updateNotifyTimer);
-        if (updateNotifyHover) return;
-        updateNotifyTimer = setTimeout(hideUpdateNotify, 10000);
     }
 
     function showUpdateNotify(data) {
@@ -3816,47 +4073,66 @@ async function downloadLanguagePack(lang) {
         const el = ensureUpdateNotify();
         updateNotifyData = data;
         const verEl = el.querySelector('#aun-version');
-        const notesEl = el.querySelector('#aun-notes');
-        const actions = el.querySelector('#aun-actions');
-        const progress = el.querySelector('#aun-progress');
         const status = el.querySelector('#aun-status');
-        if (verEl) verEl.textContent = 'v' + (data.currentVersion || '') + ' → v' + (data.version || '');
-        if (notesEl) {
-            if (data.notes) { notesEl.textContent = data.notes; notesEl.classList.add('visible'); }
-            else { notesEl.classList.remove('visible'); notesEl.textContent = ''; }
-        }
-        if (actions) actions.style.display = '';
-        if (progress) progress.classList.remove('visible');
-        if (status) status.classList.remove('visible');
+        if (verEl) verEl.textContent = (data.currentVersion ? 'v' + data.currentVersion + '  →  ' : '') + 'v' + data.version;
+        if (status) status.textContent = '';
+        el.querySelectorAll('[data-action]').forEach((button) => { button.disabled = false; });
         el.classList.remove('hiding');
         el.classList.add('show');
-        scheduleUpdateNotifyClose();
     }
 
     function hideUpdateNotify() {
-        clearTimeout(updateNotifyTimer);
         const el = updateNotifyEl;
         if (!el || !el.classList.contains('show')) return;
         el.classList.remove('show');
         el.classList.add('hiding');
-        setTimeout(() => { if (!el) return; el.classList.remove('hiding'); }, 340);
+        setTimeout(() => {
+            if (updateNotifyEl === el && !el.classList.contains('show')) el.classList.remove('hiding');
+        }, 220);
     }
 
     function startUpdateFromNotify() {
         if (!updateNotifyData) return;
-        clearTimeout(updateNotifyTimer);
         const i = ipc();
-        if (!i) return;
         const el = updateNotifyEl;
+        if (!i || typeof i.invoke !== 'function') {
+            if (el) {
+                const status = el.querySelector('#aun-status');
+                if (status) status.textContent = t('Güncelleme bu ortamda başlatılamıyor.');
+            }
+            return;
+        }
         if (el) {
             const actions = el.querySelector('#aun-actions');
-            const progress = el.querySelector('#aun-progress');
             const status = el.querySelector('#aun-status');
-            if (actions) actions.style.display = 'none';
-            if (progress) progress.classList.add('visible');
-            if (status) { status.classList.add('visible'); status.textContent = t('Güncelleme başlatılıyor…'); }
+            if (actions) actions.querySelectorAll('button').forEach((button) => { button.disabled = true; });
+            if (status) status.textContent = t('Güncelleme denetleniyor…');
         }
-        i.invoke('anka:start-update').catch(() => {});
+        i.invoke('anka:start-update').then((result) => {
+            if (!result || result.status === 'error') {
+                if (el) {
+                    const status = el.querySelector('#aun-status');
+                    if (status) status.textContent = result && result.message ? result.message : t('Güncelleme başlatılamadı.');
+                    el.querySelectorAll('[data-action]').forEach((button) => { button.disabled = false; });
+                }
+                return;
+            }
+            if (result.status === 'current') {
+                if (el) {
+                    const status = el.querySelector('#aun-status');
+                    if (status) status.textContent = t('Anka Web zaten güncel.');
+                    el.querySelectorAll('[data-action]').forEach((button) => { button.disabled = false; });
+                }
+                return;
+            }
+            hideUpdateNotify();
+        }).catch((err) => {
+            if (el) {
+                const status = el.querySelector('#aun-status');
+                if (status) status.textContent = err && err.message ? err.message : t('Güncelleme başlatılamadı.');
+                el.querySelectorAll('[data-action]').forEach((button) => { button.disabled = false; });
+            }
+        });
     }
 
     function setupUpdateNotifyListeners() {
@@ -3872,18 +4148,17 @@ async function downloadLanguagePack(lang) {
 
     async function hydrateStoredSettings() {
         const i = ipc();
+        const profileId = window.ANKA_PROFILE_ID;
+        const isolatedProfile = window.ANKA_PROFILE_STORAGE_SCOPED && profileId && profileId !== 'default';
         settingsHydrationStarted = true;
         if (i) {
             try {
-                const state = await i.invoke('load-app-state');
+                const state = isolatedProfile ? null : await i.invoke('load-app-state');
                 const settings = state && state.settings ? state.settings : {};
                 const localTheme = lsGet('set_theme-preset');
                 const hasLocalTheme = THEME_IDS.includes(localTheme);
-                const keepLocalTheme = hasLocalTheme &&
-                    (lsGet('set_theme-preset-selected') === 'true' ||
-                     localTheme !== 'system' ||
-                     !THEME_IDS.includes(String(settings['theme-preset'])) ||
-                     settings['theme-preset'] === 'system');
+                const keepLocalTheme = hasLocalTheme;
+                const localThemeSelected = lsGet('set_theme-preset-selected') === 'true' || localTheme !== 'system';
                 for (const id of Object.keys(settings)) {
                     if (id === 'theme-preset' && !THEME_IDS.includes(String(settings[id]))) continue;
                     if (id === 'theme-preset' && keepLocalTheme) continue;
@@ -3892,8 +4167,9 @@ async function downloadLanguagePack(lang) {
                         throw new Error('Yerel depolama alanı ayarları yüklemek için yeterli değil.');
                     }
                 }
-                if (keepLocalTheme && settings['theme-preset'] !== localTheme) notifyMain('theme-preset', localTheme);
-                if (keepLocalTheme && lsGet('set_theme-preset-selected') !== 'true') lsSet('set_theme-preset-selected', 'true');
+                if (keepLocalTheme && localThemeSelected && settings['theme-preset'] !== localTheme) {
+                    notifyMain('theme-preset', localTheme);
+                }
             } catch (err) {
                 console.error('Kaydedilmiş ayarlar yüklenemedi:', err);
                 toast('Kaydedilmiş ayarlar yüklenemedi.', 'error');
@@ -3909,7 +4185,6 @@ async function downloadLanguagePack(lang) {
         ensureThemeStored();
         if (lsGet('set_touch-mode-migrated') !== 'true') {
             lsSet('set_touch-mode-migrated', 'true');
-            saveSetting('touch-mode', 'false', true);
         }
         const storedLang = lsGet('set_language');
         if (ANKA_I18N && storedLang) ANKA_I18N.setLang(storedLang);
@@ -3975,6 +4250,14 @@ async function downloadLanguagePack(lang) {
 
     Object.assign(window, {
         toggleSettings,
+        __ankaEnsureSettingsOpen: async () => {
+            if (!panelOpen) await toggleSettings();
+            return panelOpen;
+        },
+        __ankaCloseSettingsPanel: () => {
+            if (panelOpen) return toggleSettings();
+        },
+        __ankaWaitForSettingSave: (id) => settingSavePromises.get(id) || Promise.resolve(),
         togglePlayerMode,
         saveSetting,
         applySetting,

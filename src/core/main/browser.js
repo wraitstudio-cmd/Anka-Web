@@ -9,6 +9,18 @@ let ankaFpsLimit = 0;
 const ankaTabs = new Map();
 let ankaTabSeq = 0;
 const ANKA_LOGO = '../icons/dark-logo.png';
+const ANKA_SYSTEM_PAGE_ALIASES = Object.freeze({
+    settings: 'settings',
+    help: 'help',
+    downloads: 'downloads',
+    history: 'history',
+    ayarlar: 'settings',
+    yardim: 'help',
+    indirilenler: 'downloads',
+    gecmis: 'history',
+    'yardım': 'help',
+    'geçmiş': 'history'
+});
 const ANKA_ALLOWED_FILES = new Set();
 const ANKA_GUEST_PREFS = 'contextIsolation=yes, sandbox=yes, nodeIntegration=no, webSecurity=yes, allowRunningInsecureContent=no, javascript=yes';
 const ANKA_DARK_CSS = 'html{color-scheme:dark!important;background:#121212!important;color:#e8eaed!important}html body,html body *:not(img):not(picture):not(video):not(canvas):not(svg):not(path):not(iframe){background-color:transparent!important;color:#e8eaed!important;border-color:#3c4043!important}html body{background:#121212!important}html body a,html body a *{color:#8ab4f8!important}html body input,html body textarea,html body select,html body button{background-color:#202124!important;color:#e8eaed!important;border-color:#5f6368!important}img,picture,video,canvas,svg,iframe{filter:none!important}';
@@ -64,6 +76,48 @@ function ankaRegisterIpc() {
         });
         if (entry) ankaSetTabFavicon(entry, entry.vw, favicons);
     });
+    api.on('school-browser-tabs:request', (request) => {
+        if (!request || typeof request.requestId !== 'string' ||
+            !/^[a-f0-9-]{36}$/i.test(request.requestId)) return;
+        let result = { ok: false, error: 'invalid-command' };
+        if (request.command === 'list') {
+            const tabs = [];
+            ankaTabs.forEach((state) => {
+                if (state.incognito || !/^https?:/i.test(state.url || '')) return;
+                let origin = '';
+                try { origin = new URL(state.url).origin; } catch (err) { return; }
+                tabs.push({
+                    id: state.id,
+                    title: String(state.title || origin).slice(0, 256),
+                    origin,
+                    active: state.id === activeTabId,
+                    sleeping: !state.vw
+                });
+            });
+            result = { ok: true, tabs };
+        } else if (request.command === 'open') {
+            if (typeof request.payload === 'string' && request.payload.length <= 4096) {
+                try {
+                    const target = new URL(request.payload);
+                    if (['http:', 'https:'].includes(target.protocol) && !target.username && !target.password) {
+                        const id = createNewTab(target.href);
+                        result = id ? { ok: true } : { ok: false, error: 'tab-create-failed' };
+                    } else result = { ok: false, error: 'invalid-url' };
+                } catch (err) {
+                    result = { ok: false, error: 'invalid-url' };
+                }
+            } else result = { ok: false, error: 'invalid-url' };
+        } else if (request.command === 'close') {
+            const id = request.payload;
+            const state = typeof id === 'string' ? ankaTabs.get(id) : null;
+            if (!state || state.incognito || !/^https?:/i.test(state.url || '')) {
+                result = { ok: false, error: 'tab-not-found' };
+            } else {
+                result = closeTab(id) ? { ok: true } : { ok: false, error: 'tab-close-cancelled' };
+            }
+        }
+        api.send('school-browser-tabs:response', { requestId: request.requestId, result });
+    });
     api.on('open-download-sandbox', (filePath) => {
         if (typeof filePath !== 'string' || !filePath) return;
         if (!/^([a-z]:[\\/]|\\\\|\/)/i.test(filePath)) return;
@@ -104,6 +158,24 @@ const AI_PROVIDERS = {
     gemini: { home: 'https://gemini.google.com/app', tpl: 'https://gemini.google.com/app' },
     perplexity: { home: 'https://www.perplexity.ai', tpl: 'https://www.perplexity.ai/search?q=%s' },
     claude: { home: 'https://claude.ai', tpl: 'https://claude.ai/new?q=%s' }
+};
+
+const ANKA_BANGS = {
+    g: ['https://www.google.com/', 'https://www.google.com/search?q=%s'],
+    google: ['https://www.google.com/', 'https://www.google.com/search?q=%s'],
+    yt: ['https://www.youtube.com/', 'https://www.youtube.com/results?search_query=%s'],
+    w: ['https://tr.wikipedia.org/', 'https://tr.wikipedia.org/w/index.php?search=%s'],
+    wiki: ['https://tr.wikipedia.org/', 'https://tr.wikipedia.org/w/index.php?search=%s'],
+    gh: ['https://github.com/', 'https://github.com/search?q=%s'],
+    so: ['https://stackoverflow.com/', 'https://stackoverflow.com/search?q=%s'],
+    tr: ['https://translate.google.com/', 'https://translate.google.com/?sl=auto&tl=tr&text=%s&op=translate'],
+    maps: ['https://maps.google.com/', 'https://www.google.com/maps/search/%s'],
+    r: ['https://www.reddit.com/', 'https://www.reddit.com/search/?q=%s'],
+    img: ['https://images.google.com/', 'https://www.google.com/search?tbm=isch&q=%s'],
+    npm: ['https://www.npmjs.com/', 'https://www.npmjs.com/search?q=%s'],
+    mdn: ['https://developer.mozilla.org/', 'https://developer.mozilla.org/search?q=%s'],
+    ddg: ['https://duckduckgo.com/', 'https://duckduckgo.com/?q=%s'],
+    bing: ['https://www.bing.com/', 'https://www.bing.com/search?q=%s']
 };
 
 const ANKA_SEARCH_HOSTS = ['google.com', 'bing.com', 'yandex.com', 'yandex.com.tr', 'yandex.ru', 'duckduckgo.com', 'ecosia.org', 'search.brave.com'];
@@ -300,9 +372,26 @@ function setSetting(id, value) {
     }
 }
 
+function ankaIsLowEndDevice() {
+    return !!(window.ANKA_ENV && window.ANKA_ENV.lowEnd) ||
+        (navigator.deviceMemory || 8) <= 4 ||
+        (navigator.hardwareConcurrency || 4) <= 2;
+}
+
 function getMaxTabs() {
-    const n = parseInt(getSetting('max-tabs', '10'), 10);
-    return Number.isFinite(n) && n > 0 ? n : 10;
+    const fallback = ankaIsLowEndDevice() ? 8 : 10;
+    const n = parseInt(getSetting('max-tabs', String(fallback)), 10);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function getMaxLiveTabs() {
+    const fallback = ankaIsLowEndDevice() ? 4 : 8;
+    const n = parseInt(getSetting('max-live-tabs', String(fallback)), 10);
+    const configuredLimit = Number.isFinite(n) && n > 0 ? n : fallback;
+    const cpuBudget = parseInt(getSetting('cpu-limit-percent', '100'), 10);
+    return Number.isFinite(cpuBudget) && cpuBudget > 0 && cpuBudget < 100
+        ? Math.max(1, Math.floor(configuredLimit * cpuBudget / 100))
+        : configuredLimit;
 }
 
 function isAiModeActive() {
@@ -470,6 +559,15 @@ function ankaIsInternalFile(url) {
     return key === ankaFileKey(getNewTabUrl()) || ANKA_ALLOWED_FILES.has(key);
 }
 
+function ankaSystemPageKind(value) {
+    const match = /^(?:ankaweb|anka):\/\/([^/?#]+)\/?$/i.exec(String(value || '').trim());
+    if (!match) return '';
+    const name = match[1].toLowerCase();
+    return Object.prototype.hasOwnProperty.call(ANKA_SYSTEM_PAGE_ALIASES, name)
+        ? ANKA_SYSTEM_PAGE_ALIASES[name]
+        : '';
+}
+
 function ankaIsNewTabUrl(url) {
     return /^file:.*\/newtab\.html([?#]|$)/i.test(url || '');
 }
@@ -486,6 +584,15 @@ function sanitizeUrl(inputUrl) {
     if (!clean) return 'newtab.html';
     if (clean === 'newtab.html' || clean === 'about:blank') return clean;
     if (ankaIsInternalFile(clean)) return clean;
+    const systemPage = ankaSystemPageKind(clean);
+    if (systemPage) return 'anka://' + systemPage;
+
+    const bang = /^!([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(clean);
+    const shortcut = bang && ANKA_BANGS[bang[1].toLowerCase()];
+    if (shortcut) {
+        const term = (bang[2] || '').trim().slice(0, 1024);
+        clean = term ? shortcut[1].replace('%s', encodeURIComponent(term)) : shortcut[0];
+    }
 
     if (!/^https?:\/\//i.test(clean)) {
         if (/^(javascript|data|vbscript|blob|file|ftp|chrome|devtools|view-source|mailto|tel):\S/i.test(clean) || /^[a-z][a-z0-9+.-]*:\/\//i.test(clean)) {
@@ -1752,59 +1859,56 @@ function ankaInjectStyles() {
         background: var(--anka-surface);
         color: var(--anka-text);
         border: 1px solid var(--anka-border);
-        border-radius: var(--anka-radius);
-        padding: 6px;
-        min-width: 220px;
+        border-radius: 8px;
+        padding: 4px;
+        min-width: 232px;
         max-width: min(340px, calc(100vw - 16px));
         max-height: calc(100dvh - 16px);
         overflow-y: auto;
         overflow-x: hidden;
         overscroll-behavior: contain;
         z-index: var(--anka-z-context);
-        box-shadow: var(--anka-shadow-lg);
+        box-shadow: 0 6px 18px rgba(0,0,0,.28);
         font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
         font-size: 12.5px;
         opacity: 0;
-        transform: scale(.94) translateY(-4px);
         transform-origin: top left;
-        transition: opacity .12s ease, transform .12s var(--anka-ease);
+        transition: opacity .08s ease;
         pointer-events: none;
-        will-change: transform, opacity;
         scrollbar-width: thin;
     }
-    #custom-context-menu.show { opacity: 1; transform: scale(1) translateY(0); pointer-events: auto; }
-    #custom-context-menu.hiding { opacity: 0; transform: scale(.96); pointer-events: none; }
+    #custom-context-menu.show { opacity: 1; pointer-events: auto; }
+    #custom-context-menu.hiding { opacity: 0; pointer-events: none; }
 
     #custom-context-submenu {
         position: fixed;
         background: var(--anka-surface);
         color: var(--anka-text);
         border: 1px solid var(--anka-border);
-        border-radius: var(--anka-radius);
-        padding: 6px;
+        border-radius: 8px;
+        padding: 4px;
         min-width: 200px;
         max-height: calc(100dvh - 16px);
         overflow-y: auto;
         overscroll-behavior: contain;
         z-index: calc(var(--anka-z-context) + 1);
-        box-shadow: var(--anka-shadow-lg);
+        box-shadow: 0 6px 18px rgba(0,0,0,.28);
         font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
         font-size: 12.5px;
         opacity: 0;
-        transform: scale(.94);
         transform-origin: top left;
-        transition: opacity .1s ease, transform .1s ease;
+        transition: opacity .08s ease;
         pointer-events: none;
         scrollbar-width: thin;
     }
-    #custom-context-submenu.show { opacity: 1; transform: scale(1); pointer-events: auto; }
+    #custom-context-submenu.show { opacity: 1; pointer-events: auto; }
 
     .ctx-item {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 14px;
-        padding: 8px 12px;
+        padding: 7px 10px;
         font-size: 12.5px;
         line-height: 1.35;
         font-weight: 500;
@@ -1834,7 +1938,7 @@ function ankaInjectStyles() {
         left: -50%;
         width: 45%;
         min-width: min(340px, 100vw);
-        max-width: 780px;
+        max-width: min(780px, 78vw);
         height: calc(100% - 42px);
         max-height: calc(100% - 42px);
         background: var(--anka-surface);
@@ -1849,6 +1953,9 @@ function ankaInjectStyles() {
     }
     #anka-side-devtools.open { right: 0; left: auto; }
     #anka-side-devtools.open.open-left { left: 0; right: auto; border-left: 0; border-right: 1px solid var(--anka-border); box-shadow: 10px 0 30px rgba(0,0,0,.5); }
+    .side-dt-resize { position:absolute; z-index:2; top:0; bottom:0; left:-4px; width:8px; cursor:ew-resize; touch-action:none; }
+    #anka-side-devtools.open-left .side-dt-resize { left:auto; right:-4px; }
+    .side-dt-resize:hover,.side-dt-resize:focus-visible { background:var(--anka-accent); opacity:.65; outline:none; }
     .side-dt-header {
         display: flex;
         align-items: center;
@@ -3069,10 +3176,9 @@ function ankaSetupUrlBar(input) {
 }
 
 function ankaNavigateActive(value) {
-    const systemPage = /^ankaweb:\/\/(ayarlar|yardım|yardim|indirilenler|geçmiş|gecmis)\/?$/i.exec(String(value || '').trim());
+    const systemPage = ankaSystemPageKind(value);
     if (systemPage && typeof window.openAnkaPage === 'function') {
-        const names = { ayarlar: 'settings', yardım: 'help', yardim: 'help', indirilenler: 'downloads', geçmiş: 'history', gecmis: 'history' };
-        window.openAnkaPage(names[systemPage[1].toLowerCase()]);
+        window.openAnkaPage(systemPage);
         return;
     }
     const target = ankaResolveTarget(value);
@@ -3122,7 +3228,7 @@ function ankaStateOfView(vw) {
 
 function ankaOpenDevTools(vw, mode) {
     mode = mode === 'detach' ? 'detach' : 'right';
-    if (getSetting('dev-tools-shortcut', 'true') === 'false') {
+    if (getSetting('dev-tools-shortcut', 'false') !== 'true') {
         showNotification('Geliştirici araçları ayarlardan kapalı.');
         return;
     }
@@ -3172,7 +3278,7 @@ function ankaOpenDevTools(vw, mode) {
 }
 
 function openDevToolsDetached(vw) {
-    if (getSetting('dev-tools-shortcut', 'true') === 'false') {
+    if (getSetting('dev-tools-shortcut', 'false') !== 'true') {
         showNotification('Geliştirici araçları ayarlardan kapalı.');
         return;
     }
@@ -3185,7 +3291,7 @@ function openDevToolsDetached(vw) {
 }
 
 function openDevToolsDocked(vw, mode) {
-    if (getSetting('dev-tools-shortcut', 'true') === 'false') {
+    if (getSetting('dev-tools-shortcut', 'false') !== 'true') {
         showNotification('Geliştirici araçları ayarlardan kapalı.');
         return;
     }
@@ -3347,7 +3453,12 @@ function printPage(vw) {
             return;
         }
         bridge.invoke('webview-print', webContentsId).then((result) => {
+            if (result && result.error === 'print-cancelled') return;
             if (!result || !result.ok) throw new Error(result && result.error ? result.error : 'Yazdırma başlatılamadı.');
+            if (result.pdfSaved) {
+                showNotification('Yazıcı bulunamadı; sayfa PDF olarak kaydedildi.');
+                return;
+            }
             if (!result.queued) showNotification('Yazdırma tamamlandı.');
         }).catch((err) => {
             console.error('Sekme yazdırılamadı:', err);
@@ -3504,7 +3615,65 @@ function toggleSideViewSource(vw, side) {
         const close = ankaMk('button', { type: 'button', className: 'side-dt-close danger', text: 'Kapat', onclick: closeSideViewSource });
         const search = ankaMk('input', { id: 'side-dt-search', type: 'search', placeholder: 'HTML içinde ara...' });
         const code = ankaMk('pre', { className: 'side-dt-content', id: 'side-dt-code' });
-        panel = ankaMk('aside', { id: 'anka-side-devtools' }, ankaMk('div', { className: 'side-dt-header' }, ankaMk('span', { text: 'Anka Web İncele · HTML' }), ankaMk('span', { className: 'side-dt-actions' }, copy, refresh, devtools, detach, dockLeft, dockRight, dockBottom, close)), search, code);
+        const resizeHandle = document.createElement('div');
+        resizeHandle.className = 'side-dt-resize';
+        resizeHandle.setAttribute('role', 'separator');
+        resizeHandle.setAttribute('aria-orientation', 'vertical');
+        resizeHandle.setAttribute('aria-label', 'Kaynak panelinin genişliğini ayarla');
+        resizeHandle.tabIndex = 0;
+        panel = ankaMk('aside', { id: 'anka-side-devtools' }, resizeHandle, ankaMk('div', { className: 'side-dt-header' }, ankaMk('span', { text: 'Anka Web İncele · HTML' }), ankaMk('span', { className: 'side-dt-actions' }, copy, refresh, devtools, detach, dockLeft, dockRight, dockBottom, close)), search, code);
+        const setPanelWidth = (value) => {
+            const viewportWidth = Math.max(1, window.innerWidth);
+            const minimum = Math.min(340, viewportWidth);
+            const maximum = Math.max(minimum, Math.min(780, viewportWidth * 0.78));
+            const width = Math.max(minimum, Math.min(maximum, Number(value) || 0));
+            panel.style.width = width + 'px';
+            resizeHandle.setAttribute('aria-valuenow', String(Math.round(width)));
+            return width;
+        };
+        try {
+            const savedWidth = Number(localStorage.getItem('anka-side-devtools-width'));
+            if (Number.isFinite(savedWidth) && savedWidth > 0) setPanelWidth(savedWidth);
+        } catch (err) {
+            console.error('Kaynak paneli genişliği yüklenemedi:', err);
+        }
+        let resizePointerId = null;
+        const resizePanel = (event) => {
+            if (event.pointerId !== resizePointerId) return;
+            const width = panel.dataset.side === 'left' ? event.clientX : window.innerWidth - event.clientX;
+            setPanelWidth(width);
+        };
+        const finishResize = (event) => {
+            if (event.pointerId !== resizePointerId) return;
+            resizePointerId = null;
+            panel.classList.remove('resizing');
+            try {
+                localStorage.setItem('anka-side-devtools-width', String(parseFloat(panel.style.width)));
+            } catch (err) {
+                console.error('Kaynak paneli genişliği kaydedilemedi:', err);
+            }
+        };
+        resizeHandle.addEventListener('pointerdown', (event) => {
+            if (event.button !== 0 || !panel.classList.contains('open')) return;
+            event.preventDefault();
+            resizePointerId = event.pointerId;
+            panel.classList.add('resizing');
+            if (typeof resizeHandle.setPointerCapture === 'function') resizeHandle.setPointerCapture(event.pointerId);
+        });
+        resizeHandle.addEventListener('pointermove', resizePanel);
+        resizeHandle.addEventListener('pointerup', finishResize);
+        resizeHandle.addEventListener('pointercancel', finishResize);
+        resizeHandle.addEventListener('lostpointercapture', finishResize);
+        resizeHandle.addEventListener('keydown', (event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            const direction = event.key === 'ArrowRight' ? 1 : -1;
+            const sideDirection = panel.dataset.side === 'left' ? direction : -direction;
+            const currentWidth = parseFloat(panel.style.width) || panel.getBoundingClientRect().width;
+            const width = setPanelWidth(currentWidth + sideDirection * 20);
+            try { localStorage.setItem('anka-side-devtools-width', String(width)); }
+            catch (err) { console.error('Kaynak paneli genişliği kaydedilemedi:', err); }
+        });
         document.body.appendChild(panel);
         const renderMatch = () => {
             const source = panel.__ankaSource || '';
@@ -3526,8 +3695,32 @@ function toggleSideViewSource(vw, side) {
         copy.addEventListener('click', () => ankaCopy(panel.__ankaSource || ''));
         refresh.addEventListener('click', () => panel.__ankaLoad && panel.__ankaLoad());
         devtools.addEventListener('click', () => {
-            const view = panel.__ankaView;
-            if (view) ankaOpenDevTools(view);
+            let view = panel.__ankaView;
+            if (view && !view.isConnected) {
+                const state = ankaStateOfView(view);
+                if (state) {
+                    view = state.vw || ankaWake(state);
+                    if (view) panel.__ankaView = view;
+                }
+            }
+            if (!view) view = ankaActiveView();
+            if (!view) {
+                showNotification('İncelenen sekme için DevTools açılamıyor.');
+                return;
+            }
+            if (getSetting('dev-tools-shortcut', 'false') !== 'true') {
+                if (!window.confirm('Geliştirici araçları şu anda kapalı. Etkinleştirip açmak ister misiniz? Bu ayar geliştirici araçları kısayollarını da etkinleştirir.')) return;
+                if (typeof window.saveSetting !== 'function' || !window.saveSetting('dev-tools-shortcut', true)) return;
+                const save = typeof window.__ankaWaitForSettingSave === 'function'
+                    ? window.__ankaWaitForSettingSave('dev-tools-shortcut')
+                    : Promise.resolve();
+                Promise.resolve(save).then(() => ankaOpenDevTools(view)).catch((error) => {
+                    console.error('Geliştirici araçları ayarı kaydedilemedi:', error);
+                    showNotification('Geliştirici araçları etkinleştirilemedi.');
+                });
+                return;
+            }
+            ankaOpenDevTools(view);
         });
         detach.addEventListener('click', () => { const view = panel.__ankaView; if (view) openDevToolsDetached(view); });
         dockLeft.addEventListener('click', () => { const view = panel.__ankaView; if (view) toggleSideViewSource(view, 'left'); });
@@ -3615,62 +3808,6 @@ function ankaIsGoogleHost(hostname) {
     const host = String(hostname || '').toLowerCase();
     return host === 'google.com' || host.endsWith('.google.com') ||
         /^google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host);
-}
-
-function ankaEnsurePinnedPanel() {
-    let panel = ankaById('pinned-side-panel');
-    if (panel) return panel;
-    const close = ankaMk('button', { type: 'button', className: 'side-dt-close danger', text: '✕', onclick: closePinnedSidePanel });
-    panel = ankaMk('aside', { id: 'pinned-side-panel', className: 'anka-pinned-fallback' }, ankaMk('div', { className: 'side-dt-header' }, ankaMk('span', { id: 'pinned-side-title', text: 'Yan Panel' }), close), ankaMk('div', { id: 'pinned-side-content', style: 'flex:1;min-height:0' }));
-    panel.hidden = true;
-    document.body.append(panel);
-    return panel;
-}
-
-function pinToSidePanel(vw) {
-    if (!vw) return;
-    const panel = ankaEnsurePinnedPanel();
-    const content = ankaById('pinned-side-content');
-    if (!content) return;
-
-    const currentUrl = typeof vw.getURL === 'function' ? vw.getURL() : vw.getAttribute('src');
-    const parsed = ankaTryUrl(currentUrl);
-    if (!parsed || !/^https?:$/.test(parsed.protocol)) {
-        showNotification('Bu sayfa yan panele sabitlenemez.');
-        return;
-    }
-
-    panel.hidden = true;
-    panel.classList.remove('open');
-    content.replaceChildren();
-
-    const titleEl = ankaById('pinned-side-title');
-    if (titleEl) titleEl.textContent = 'Yan Panel · ' + ankaTruncate(typeof vw.getTitle === 'function' ? vw.getTitle() : 'Sekme', 40);
-
-    const pinnedView = ankaBuildWebview('', { className: 'pinned-side-webview', partition: vw.getAttribute('partition') || '', url: parsed.href, incognito: !!(ankaTabs.get(vw.id) && ankaTabs.get(vw.id).incognito), style: 'width:100%;height:100%;border:none;' });
-    applyMandatorySecurity(pinnedView);
-    attachWebviewContextMenu(pinnedView);
-    pinnedView.addEventListener('page-title-updated', (event) => {
-        if (titleEl && event.title) titleEl.textContent = 'Yan Panel · ' + ankaTruncate(event.title, 40);
-    });
-
-    content.appendChild(pinnedView);
-    pinnedView.setAttribute('src', parsed.href);
-
-    requestAnimationFrame(() => {
-        panel.hidden = false;
-        panel.classList.add('open');
-    });
-}
-
-function closePinnedSidePanel() {
-    const panel = ankaById('pinned-side-panel');
-    const content = ankaById('pinned-side-content');
-    if (content) content.replaceChildren();
-    if (panel) {
-        panel.classList.remove('open');
-        panel.hidden = true;
-    }
 }
 
 function saveSelectedTextToStorage(txt) {
@@ -3799,7 +3936,6 @@ function attachWebviewContextMenu(vw) {
         items.push({ label: 'Sayfayı Türkçeye Çevir', action: () => createNewTab('https://translate.google.com/translate?sl=auto&tl=tr&u=' + encodeURIComponent(url)), disabled: !isWeb });
         items.push({ label: st && st.reader ? 'Okuma Modundan Çık' : 'Okuma Modu', shortcut: 'Ctrl+Shift+E', action: () => toggleReaderMode(vw), disabled: !isWeb || !st });
         items.push({ label: st && st.dark ? 'Karanlık Modu Kapat' : 'Karanlık Modu Aç', shortcut: 'Ctrl+Shift+D', action: () => toggleDarkMode(vw), disabled: !st });
-        items.push({ label: 'Sekmeyi Yan Panele Sabitle', action: () => pinToSidePanel(vw) });
         items.push({
             label: 'Geliştirici Araçları',
             submenu: [
@@ -3903,6 +4039,17 @@ function ankaMediaTime(value) {
     return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
+let ankaMediaProgressTimer = 0;
+
+function ankaSetMediaProgressPolling(enabled) {
+    if (enabled && !ankaMediaProgressTimer) {
+        ankaMediaProgressTimer = window.setInterval(ankaUpdateMediaProgress, 1500);
+    } else if (!enabled && ankaMediaProgressTimer) {
+        window.clearInterval(ankaMediaProgressTimer);
+        ankaMediaProgressTimer = 0;
+    }
+}
+
 function ankaRunMediaScript(st, script) {
     if (!st || !st.vw || typeof st.vw.executeJavaScript !== 'function') return Promise.resolve(null);
     try { return st.vw.executeJavaScript(script).catch(() => null); }
@@ -4001,8 +4148,11 @@ function openMediaCenter() {
     if (panel) {
         panel.hidden = !panel.hidden;
         if (!panel.hidden) {
+            ankaSetMediaProgressPolling(true);
             ankaPlaceToolbarPopover(panel, 'media-center-btn');
             ankaRefreshMediaPanel();
+        } else {
+            ankaSetMediaProgressPolling(false);
         }
         return;
     }
@@ -4020,7 +4170,7 @@ function openMediaCenter() {
     panel.append(heading, list);
     document.body.append(panel);
     ankaPlaceToolbarPopover(panel, 'media-center-btn');
-    window.setInterval(ankaUpdateMediaProgress, 1000);
+    ankaSetMediaProgressPolling(true);
     ankaRefreshMediaPanel();
 }
 
@@ -4035,7 +4185,10 @@ function ankaPlaceToolbarPopover(panel, buttonId) {
 
 window.__ankaCloseTransientMenus = function (target) {
     const media = document.getElementById('anka-media-panel');
-    if (media && !media.hidden && !media.contains(target) && (!target || target.id !== 'media-center-btn')) media.hidden = true;
+    if (media && !media.hidden && !media.contains(target) && (!target || target.id !== 'media-center-btn')) {
+        media.hidden = true;
+        ankaSetMediaProgressPolling(false);
+    }
     const site = document.getElementById('anka-site-info-panel');
     if (site && !site.contains(target) && (!target || target.id !== 'site-info-btn')) site.remove();
 };
@@ -4280,22 +4433,40 @@ function ankaSleepTab(st) {
     return true;
 }
 
+let ankaSleepManagerTimer = 0;
+
 function ankaStartSleepTimer() {
-    setInterval(() => {
+    const lowMemoryDevice = ankaIsLowEndDevice();
+    const memorySaver = getSetting('memory-saver', lowMemoryDevice ? 'true' : 'false') === 'true';
+    const smartManager = getSetting('smart-tab-manager', 'false') === 'true';
+    const diskSaver = getSetting('disk-backed-tab-saver', 'false') === 'true';
+    if (!memorySaver && !smartManager && !diskSaver) {
+        if (ankaSleepManagerTimer) clearInterval(ankaSleepManagerTimer);
+        ankaSleepManagerTimer = 0;
         ankaEnforceLiveLimit();
-        const memorySaver = getSetting('memory-saver', 'false') === 'true';
-        const smartManager = getSetting('smart-tab-manager', 'false') === 'true';
-        const diskSaver = getSetting('disk-backed-tab-saver', 'false') === 'true';
-        if (!memorySaver && !smartManager && !diskSaver) return;
-        const configuredMinutes = parseInt(getSetting('tab-sleep-minutes', '20'), 10);
-        const minutes = memorySaver ? configuredMinutes : Math.min(configuredMinutes || 10, 10);
+        return;
+    }
+    if (ankaSleepManagerTimer) return;
+    ankaSleepManagerTimer = setInterval(() => {
+        ankaEnforceLiveLimit();
+        const lowMemory = ankaIsLowEndDevice();
+        const useMemorySaver = getSetting('memory-saver', lowMemory ? 'true' : 'false') === 'true';
+        const useSmartManager = getSetting('smart-tab-manager', 'false') === 'true';
+        const useDiskSaver = getSetting('disk-backed-tab-saver', 'false') === 'true';
+        if (!useMemorySaver && !useSmartManager && !useDiskSaver) {
+            clearInterval(ankaSleepManagerTimer);
+            ankaSleepManagerTimer = 0;
+            return;
+        }
+        const configuredMinutes = parseInt(getSetting('tab-sleep-minutes', lowMemory ? '5' : '20'), 10);
+        const minutes = useMemorySaver ? configuredMinutes : Math.min(configuredMinutes || 10, 10);
         if (minutes > 0 && ankaTabs.size > 1) {
             const cutoff = Date.now() - minutes * 60000;
             ankaTabs.forEach((st) => {
                 if (st.vw && !st.audible && !st.loading && st.lastActive < cutoff) ankaSleepTab(st);
             });
         }
-        if ((!smartManager && !diskSaver) || Date.now() - lastMemoryPressureCheck < 30000) return;
+        if (Date.now() - lastMemoryPressureCheck < 30000) return;
         lastMemoryPressureCheck = Date.now();
         let ipc = null;
         try { ipc = require('electron').ipcRenderer; } catch (err) {}
@@ -4309,12 +4480,11 @@ function ankaStartSleepTimer() {
             for (const st of candidates.slice(0, 3)) ankaSleepTab(st);
             if (candidates.length) ankaPersistSession();
         }).catch((err) => console.error('Bellek durumu denetlenemedi:', err));
-    }, 15000);
+    }, 30000);
 }
 
 function ankaEnforceLiveLimit() {
-    const limit = parseInt(getSetting('max-live-tabs', getSetting('max-tabs', '10')), 10);
-    if (!(limit > 0)) return;
+    const limit = getMaxLiveTabs();
     const live = [];
     let total = 0;
     ankaTabs.forEach((st) => {
@@ -4342,6 +4512,7 @@ function ankaReleaseMemory() {
 
 window.__ankaApplyLimits = function () {
     ankaEnforceLiveLimit();
+    ankaStartSleepTimer();
     if (getSetting('disk-backed-tab-saver', 'false') === 'true') ankaPersistSession();
 };
 
@@ -4402,7 +4573,8 @@ function hideTabPreview() {
 const ANKA_COMMANDS = [
         { id: 'quick-access', label: 'Hızlı Erişim Menüsü', desc: 'Soldan açılan araç menüsü', shortcut: 'Ctrl+Shift+Q', run: () => window.openQuickAccessMenu() },
     { id: 'new-tab', label: 'Yeni Sekme', desc: 'Yeni bir sekme aç', shortcut: 'Ctrl+T', run: () => createNewTab(ankaHomeUrl()) },
-    { id: 'incognito', label: 'Gizli Sekme', desc: 'Yeni gizli sekme aç', shortcut: 'Ctrl+Shift+N', run: () => createIncognitoTab() },
+    { id: 'new-window', label: 'Yeni Pencere', desc: 'Yeni bir tarayıcı penceresi aç', shortcut: 'Ctrl+N', run: () => ankaOpenBrowserWindowShortcut(false) },
+    { id: 'incognito-window', label: 'Gizli Pencere', desc: 'Yeni gizli tarayıcı penceresi aç', shortcut: 'Ctrl+Shift+N', run: () => ankaOpenBrowserWindowShortcut(true) },
     { id: 'close-tab', label: 'Sekmeyi Kapat', desc: 'Aktif sekmeyi kapat', shortcut: 'Ctrl+W', run: () => { if (activeTabId) closeTab(activeTabId); } },
     { id: 'reopen-tab', label: 'Kapanan Sekmeyi Aç', desc: 'Son kapatılan sekmeyi yeniden aç', shortcut: 'Ctrl+Shift+T', run: () => reopenClosedTab() },
     { id: 'reload', label: 'Yenile', desc: 'Aktif sekmeyi yenile', shortcut: 'Ctrl+R', run: () => reloadPage() },
@@ -4441,7 +4613,6 @@ const ANKA_COMMANDS = [
     { id: 'default-browser', label: 'Varsayılan Tarayıcı Yap', desc: 'Anka Web\'i varsayılan yap', run: () => ankaSetDefaultBrowser() },
     { id: 'close-others', label: 'Diğer Sekmeleri Kapat', desc: 'Aktif hariç tümünü kapat', run: () => { if (activeTabId) closeOtherTabs(activeTabId); } },
     { id: 'close-right', label: 'Sağdaki Sekmeleri Kapat', desc: 'Aktif sekmenin sağındakileri kapat', run: () => { if (activeTabId) closeTabsToRight(activeTabId); } },
-    { id: 'pin-side', label: 'Yan Panele Sabitle', desc: 'Aktif sayfayı yan panele sabitle', run: () => pinToSidePanel(ankaActiveView()) },
     { id: 'ai-session', label: 'AI Asistanı Aç', desc: 'AI asistan sekmesini aç', run: () => openAISession() },
     { id: 'toggle-ai-mode', label: 'AI Modunu Aç / Kapat', desc: 'Adres çubuğu AI modunu değiştir', run: () => toggleAiMode() }
 ];
@@ -4743,8 +4914,11 @@ window.openQuickAccessMenu = function () {
 
     const openWin = (incog) => {
         closeQuickAccessMenu();
-        const bridge = ankaBridgeApi();
-        if (bridge && typeof bridge.invoke === 'function') bridge.invoke('open-browser-window', incog ? { incognito: true } : { profileId: 'default' }).catch(() => {});
+        if (typeof window.ankaOpenBrowserWindow === 'function') {
+            window.ankaOpenBrowserWindow(incog
+                ? { incognito: true }
+                : { profileId: window.ANKA_PROFILE_ID || 'default' });
+        }
         else if (incog) createIncognitoTab();
         else showNotification('Yeni pencere bu ortamda desteklenmiyor.');
     };
@@ -4827,9 +5001,7 @@ function createNewTab(url = 'newtab.html', opts = {}) {
         return null;
     }
 
-    const pageMatch = /^(?:ankaweb|anka):\/\/(ayarlar|yardım|yardim|indirilenler|geçmiş|gecmis|settings|help|history|downloads)$/i.exec(String(url || ''));
-    const pageNames = { ayarlar: 'settings', yardım: 'help', yardim: 'help', indirilenler: 'downloads', geçmiş: 'history', gecmis: 'history' };
-    const internal = pageMatch ? pageNames[pageMatch[1].toLowerCase()] || pageMatch[1].toLowerCase() : '';
+    const internal = ankaSystemPageKind(url);
     const isNewTab = !url || url === 'newtab.html' || ankaIsNewTabUrl(url);
     let secureUrl = internal ? 'anka://' + internal : isNewTab ? getNewTabUrl() : ankaResolveTarget(url);
     if (isNewTab && opts.incognito && /^file:/i.test(secureUrl)) {
@@ -4843,7 +5015,7 @@ function createNewTab(url = 'newtab.html', opts = {}) {
     const internalTitles = { settings: 'Ayarlar', help: 'Yardım', history: 'Geçmiş', downloads: 'İndirilenler' };
     const id = 'tab-' + Date.now() + '-' + (++ankaTabSeq);
     const st = ankaCreateTabEntry(id, {
-        title: internalTitles[internal] || (isBlank ? 'Yeni Sekme' : (opts.lazy ? ankaHostLabel(secureUrl) : 'Yükleniyor...')),
+        title: internalTitles[internal] || (isNewTab ? 'Yeni Sekme' : (isBlank ? 'Yeni Sekme' : (opts.lazy ? ankaHostLabel(secureUrl) : 'Yükleniyor...'))),
         icon: isBlank || internal ? ANKA_LOGO : getFaviconUrl(secureUrl),
         url: secureUrl,
         incognito: opts.incognito,
@@ -4870,6 +5042,13 @@ function createNewTab(url = 'newtab.html', opts = {}) {
     ankaPersistSession();
     return id;
 }
+
+window.__ankaNavigateCurrentSystemTab = function (kind) {
+    const titles = { settings: 'Ayarlar', help: 'Yardım', history: 'Geçmiş', downloads: 'İndirilenler' };
+    const st = ankaTabs.get(activeTabId);
+    if (!st || !st.internal || !Object.prototype.hasOwnProperty.call(titles, kind)) return false;
+    return st.internal === kind;
+};
 
 function createIncognitoTab(url = 'newtab.html') {
     if (document.documentElement.dataset.schoolIncognito === 'off') {
@@ -4992,7 +5171,6 @@ function ankaShowTabMenu(id, x, y) {
         },
         '---',
         { label: 'Adresi Kopyala', shortcut: 'Ctrl+Shift+C', action: () => ankaCopy(st.url), disabled: !/^https?:/i.test(st.url) },
-        { label: 'Yan Panele Sabitle', action: () => pinToSidePanel(st.vw), disabled: !st.vw },
         { label: 'Sekmeyi Uyut', action: () => ankaSleepTab(st), disabled: !st.vw || id === activeTabId || st.ai },
         { label: 'Arka Plan Sekmelerini Uyut', shortcut: 'Ctrl+Shift+G', action: () => ankaReleaseMemory() },
         '---',
@@ -5401,6 +5579,7 @@ function switchTab(id) {
     const st = ankaTabs.get(id);
     if (st && !st.vw && !st.internal) ankaWake(st);
     const previous = ankaTabs.get(activeTabId);
+    const tabChanged = activeTabId !== id;
     if (previous && previous.id !== id && previous.vw) ankaSetTabLoadTracking(previous, false);
     if (activeTabId !== id) {
         ankaCloseFindBar();
@@ -5419,7 +5598,7 @@ function switchTab(id) {
         }
     }
     if (st && st.vw) ankaSetTabLoadTracking(st, true);
-    if (typeof window.__ankaShowPage === 'function') window.__ankaShowPage(st && st.internal ? st : null);
+    if (tabChanged && typeof window.__ankaShowPage === 'function') window.__ankaShowPage(st && st.internal ? st : null);
     const bar = ankaById('tab-bar');
     if (bar) {
         for (const el of bar.children) {
@@ -5433,7 +5612,7 @@ function switchTab(id) {
         if (st.tab.scrollIntoView) st.tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         const input = ankaById('url-input');
         if (input) {
-            const internalUrls = { settings: 'ankaweb://ayarlar', help: 'ankaweb://yardım', downloads: 'ankaweb://indirilenler', history: 'ankaweb://geçmiş' };
+            const internalUrls = { settings: 'ankaweb://settings', help: 'ankaweb://help', downloads: 'ankaweb://downloads', history: 'ankaweb://history' };
             input.value = internalUrls[st.internal] || (ankaIsWelcomeUrl(st.url) ? 'Anka Web' : ankaIsNewTabUrl(st.url) || st.url === 'about:blank' || /^file:/i.test(st.url) ? '' : st.url);
         }
     }
@@ -5729,6 +5908,24 @@ function ankaPersistSessionNow() {
     }
 }
 
+function ankaGetUpdateSessionSnapshot() {
+    if (window.ANKA_PRIVATE_WINDOW) return null;
+    const tabs = [];
+    let active = 0;
+    ankaTabIdsInOrder().forEach((id) => {
+        const state = ankaTabs.get(id);
+        if (!state || state.incognito || state.ai || !/^https?:/i.test(state.url)) return;
+        if (id === activeTabId) active = tabs.length;
+        tabs.push({ url: state.url, group: state.group });
+    });
+    if (!tabs.length) return null;
+    return {
+        profileId: window.ANKA_PROFILE_ID || 'default',
+        tabs: tabs.slice(0, 30),
+        active: Math.max(0, Math.min(active, Math.min(tabs.length, 30) - 1))
+    };
+}
+
 const ankaPersistSession = ankaDebounce(ankaPersistSessionNow, 800);
 window.addEventListener('anka:session-storage-setting-changed', ankaPersistSessionNow);
 
@@ -5748,8 +5945,9 @@ function ankaRestoreSessionSnapshot(saved) {
 }
 
 window.ankaRestoreSessionSnapshot = ankaRestoreSessionSnapshot;
+window.ankaGetUpdateSessionSnapshot = ankaGetUpdateSessionSnapshot;
 
-function ankaOpenInitialTabs() {
+function ankaOpenInitialTabs(options = {}) {
     if (window.ANKA_RECOVERY_PENDING || window.ANKA_RECOVERY_RESTORING) return;
     if (window.ANKA_PRIVATE_WINDOW) {
         createNewTab('newtab.html', { silent: true, incognito: true });
@@ -5763,7 +5961,8 @@ function ankaOpenInitialTabs() {
         const welcomeUrl = getWelcomeUrl();
         if (welcomeUrl && createNewTab(welcomeUrl, { silent: true })) return;
     }
-    if (getSetting('restore-session', 'false') === 'true' || getSetting('disk-backed-tab-saver', 'false') === 'true') {
+    if (!options.skipRestore &&
+        (getSetting('restore-session', 'false') === 'true' || getSetting('disk-backed-tab-saver', 'false') === 'true')) {
         const saved = ankaRead('anka_last_session', null);
         if (saved && ankaRestoreSessionSnapshot({
             tabs: Array.isArray(saved.tabs) ? saved.tabs : (saved.urls || []).map((url) => ({ url, group: '' })),
@@ -5772,6 +5971,8 @@ function ankaOpenInitialTabs() {
     }
     createNewTab(ankaHomeUrl(), { silent: true });
 }
+
+window.ankaOpenInitialTabs = ankaOpenInitialTabs;
 
 function ankaExternalTarget(raw) {
     const text = String(raw || '').trim().replace(/^"+|"+$/g, '');
@@ -5888,8 +6089,19 @@ function toggleReaderMode(vw) {
     }).catch(() => showNotification('Okuma modu başlatılamadı.'));
 }
 
+function ankaOpenBrowserWindowShortcut(incognito) {
+    if (typeof window.ankaOpenBrowserWindow !== 'function') {
+        showNotification('Yeni pencere bu ortamda desteklenmiyor.');
+        return;
+    }
+    window.ankaOpenBrowserWindow(incognito
+        ? { incognito: true }
+        : { profileId: window.ANKA_PROFILE_ID || 'default' });
+}
+
 const ANKA_CTRL_KEYS = {
     t: () => createNewTab(ankaHomeUrl()),
+    n: () => ankaOpenBrowserWindowShortcut(false),
     w: () => { if (activeTabId) closeTab(activeTabId); },
     l: () => focusUrlBar(),
     e: () => focusUrlBar(),
@@ -5909,7 +6121,7 @@ const ANKA_CTRL_KEYS = {
 
 const ANKA_SHIFT_KEYS = {
     t: () => reopenClosedTab(),
-    n: () => createIncognitoTab(),
+    n: () => ankaOpenBrowserWindowShortcut(true),
     j: (vw) => ankaOpenDevTools(vw),
     h: () => typeof window.openAnkaPage === 'function' ? window.openAnkaPage('history') : openHistoryPanel(),
     a: () => openTabSearch(),
@@ -6001,7 +6213,6 @@ document.addEventListener('keydown', (e) => {
     ankaCloseFindBar();
     ankaCloseOverlay();
     closeSideViewSource();
-    closePinnedSidePanel();
     hideTabPreview();
 }, true);
 
@@ -6078,6 +6289,34 @@ document.addEventListener('DOMContentLoaded', async () => {
         const banner = ankaById('crash-recovery-banner');
         const restoreButton = ankaById('crash-recovery-restore');
         const dismissButton = ankaById('crash-recovery-dismiss');
+        let recoveryHandled = false;
+        let recoveryTimer = 0;
+        const saveRecoveryChoice = async () => {
+            const bridge = ankaBridgeApi();
+            if (!bridge || typeof bridge.invoke !== 'function') throw new Error('Oturum kurtarma tercihi kaydedilemedi.');
+            const result = await bridge.invoke('crash-recovery:dismiss');
+            if (!result || !result.ok) throw new Error('Oturum kurtarma tercihi kaydedilemedi.');
+        };
+        const hideRecoveryBanner = () => {
+            if (recoveryTimer) {
+                clearTimeout(recoveryTimer);
+                recoveryTimer = 0;
+            }
+            if (banner) banner.hidden = true;
+            window.ANKA_RECOVERY_PENDING = false;
+        };
+        const startFresh = async () => {
+            if (recoveryHandled) return;
+            recoveryHandled = true;
+            hideRecoveryBanner();
+            try {
+                await saveRecoveryChoice();
+            } catch (err) {
+                console.error('Yeni başlangıç tercihi kaydedilemedi:', err);
+                showNotification('Kurtarma tercihi kaydedilemedi; yeni başlangıç yapılıyor.');
+            }
+            ankaOpenInitialTabs({ skipRestore: true });
+        };
         if (banner) banner.hidden = false;
         if (restoreButton) restoreButton.addEventListener('click', async () => {
             const bridge = ankaBridgeApi();
@@ -6085,29 +6324,37 @@ document.addEventListener('DOMContentLoaded', async () => {
                 showNotification('Oturum kurtarma kullanılamıyor.');
                 return;
             }
+            if (recoveryTimer) {
+                clearTimeout(recoveryTimer);
+                recoveryTimer = 0;
+            }
             restoreButton.disabled = true;
             try {
                 const result = await bridge.invoke('crash-recovery:restore');
                 if (!result || !result.ok) throw new Error('Kurtarma verileri açılamadı.');
-                window.ANKA_RECOVERY_PENDING = false;
-                if (banner) banner.hidden = true;
+                recoveryHandled = true;
+                hideRecoveryBanner();
+                try {
+                    await saveRecoveryChoice();
+                } catch (choiceError) {
+                    console.error('Kurtarma tercihi kaydedilemedi:', choiceError);
+                    showNotification('Kurtarma tercihi kaydedilemedi.');
+                }
                 if (!result.primary || !ankaRestoreSessionSnapshot(result.primary)) {
                     createNewTab(ankaHomeUrl(), { silent: true });
                 }
-                showNotification(result.windows > 1
-                    ? `${result.windows} pencere ve kaydedilmiş sekmeler geri yüklendi.`
+                showNotification(result.skippedProfiles
+                    ? 'Mevcut profildeki sekmeler geri yüklendi. Diğer profillerin kurtarma kayıtları korundu.'
                     : 'Kaydedilmiş sekmeler geri yüklendi.');
             } catch (err) {
                 restoreButton.disabled = false;
                 console.error('Oturum kurtarma başarısız:', err);
                 showNotification(err.message || 'Oturum geri yüklenemedi.');
+                if (!recoveryHandled) recoveryTimer = setTimeout(startFresh, 10000);
             }
         });
-        if (dismissButton) dismissButton.addEventListener('click', () => {
-            window.ANKA_RECOVERY_PENDING = false;
-            if (banner) banner.hidden = true;
-            ankaOpenInitialTabs();
-        });
+        if (dismissButton) dismissButton.addEventListener('click', startFresh);
+        recoveryTimer = setTimeout(startFresh, 10000);
     }
 
     window.ankaBrowserApi = {
@@ -6121,7 +6368,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 ankaOpenDevTools(view);
                 return;
             }
-            if (getSetting('dev-tools-shortcut', 'true') === 'false') {
+            if (getSetting('dev-tools-shortcut', 'false') !== 'true') {
                 showNotification('Geliştirici araçları ayarlardan kapalı.');
                 return;
             }
@@ -6138,7 +6385,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 openDevToolsDetached(view);
                 return;
             }
-            if (getSetting('dev-tools-shortcut', 'true') === 'false') {
+            if (getSetting('dev-tools-shortcut', 'false') !== 'true') {
                 showNotification('Geliştirici araçları ayarlardan kapalı.');
                 return;
             }

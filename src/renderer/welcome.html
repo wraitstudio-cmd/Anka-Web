@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#f2f4f8" media="(prefers-color-scheme: light)">
 <title data-anka-i18n>Hoşgeldin</title>
 <link rel="preload" as="image" href="../icons/dark-logo.png" fetchpriority="high">
-<link rel="preload" as="image" href="../icons/white-logo.png">
+<link rel="preload" as="image" href="../icons/main-logo.png">
 <script>
 (function(){try{var p=localStorage.getItem('set_theme-preset');if(!p){var l=localStorage.getItem('set_dark-mode');p=l==='false'?'light':l==='true'?'dark':'system'}var light=p==='light'||(p==='system'&&window.matchMedia('(prefers-color-scheme: light)').matches);if(light){document.documentElement.classList.add('light-theme')}document.documentElement.dataset.themeMode=p;document.documentElement.dataset.themePreset=light?'light':'dark';document.documentElement.style.colorScheme=light?'light':'dark'}catch(e){}})();
 </script>
@@ -112,6 +112,7 @@ html.welcome-loading main{visibility:hidden}
 
   <footer class="actions">
     <div class="action-group" id="welcome-actions">
+      <button id="auto-setup" type="button" data-anka-i18n>Sizin için ayarları ayarla</button>
       <button id="start-guide" type="button" data-anka-i18n>Bana özellikleri tanıt</button>
       <button id="start-app" class="primary" type="button" data-anka-i18n>Başla</button>
     </div>
@@ -133,7 +134,7 @@ var logo=doc.getElementById('welcome-logo');
 var splashLogo=doc.getElementById('welcome-splash-logo');
 var lightMedia=window.matchMedia('(prefers-color-scheme: light)');
 var reduceMedia=window.matchMedia('(prefers-reduced-motion: reduce)');
-var LOGO_LIGHT='../icons/white-logo.png',LOGO_DARK='../icons/dark-logo.png';
+var LOGO_LIGHT='../icons/main-logo.png',LOGO_DARK='../icons/dark-logo.png';
 
 function readPreset(){
   try{
@@ -175,8 +176,7 @@ if(splash){
   splash.addEventListener('pointerdown',dismissSplash,{once:true,passive:true});
   window.addEventListener('keydown',dismissSplash,{once:true});
 }
-window.addEventListener('load',function(){window.setTimeout(dismissSplash,1100);},{once:true});
-window.setTimeout(dismissSplash,6000);
+dismissSplash();
 
 window.addEventListener('storage',function(e){
   if(e.key==='set_theme-preset'||e.key==='set_dark-mode')setTheme(readPreset());
@@ -296,6 +296,36 @@ function startApp(){
 
 doc.getElementById('start-guide').addEventListener('click',showGuide);
 doc.getElementById('start-app').addEventListener('click',startApp);
+doc.getElementById('auto-setup').addEventListener('click',function(){
+  var cores=navigator.hardwareConcurrency||4;
+  var memory=navigator.deviceMemory||4;
+  var low=cores<=4||memory<=4;
+  var values={
+    'low-end-mode':low?'true':'false',
+    'memory-saver':low?'true':'false',
+    'background-tab-throttling':'true',
+    'ui-animations':low?'false':'true',
+    'smooth-scrolling':low?'false':'true',
+    'reduce-transparency':low?'true':'false',
+    'max-live-tabs':low?'4':'12',
+    'tab-sleep-minutes':low?'5':'20',
+    'hw-accel':'true',
+    'cpu-limit-percent':low?'75':'100',
+    'ram-limit-mb':String(Math.max(1024,Math.min(16384,(memory||4)*1024)))
+  };
+  Object.keys(values).forEach(function(id){
+    try{localStorage.setItem('set_'+id,values[id]);}catch(e){}
+  });
+  try{
+    var api=window.require&&window.require('electron').ipcRenderer;
+    if(api){
+      Object.keys(values).forEach(function(id){api.send('save-app-setting',{id:id,val:values[id]});});
+    }
+  }catch(e){}
+  var button=doc.getElementById('auto-setup');
+  button.textContent='Ayarlar sizin cihazınıza göre hazırlandı';
+  button.disabled=true;
+});
 finishAppBtn.addEventListener('click',startApp);
 finishBtn.addEventListener('click',showFinish);
 skipBtn.addEventListener('click',showFinish);

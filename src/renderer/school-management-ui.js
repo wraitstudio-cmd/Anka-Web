@@ -37,7 +37,14 @@ const labels = {
   'invite-read-failed': 'Davet dosyası okunamadı.',
   'invite-password-or-file-invalid': 'Davet dosyası parolası yanlış veya dosya geçersiz.',
   'invalid-invite-file': 'Seçilen dosya geçerli bir Anka Web daveti değil veya kodun süresi dolmuş.',
-  'file-dialog-unavailable': 'Dosya seçme penceresi bu ortamda kullanılamıyor.'
+  'file-dialog-unavailable': 'Dosya seçme penceresi bu ortamda kullanılamıyor.',
+  'browser-unavailable': 'Tarayıcı penceresi kullanılamıyor.',
+  'browser-timeout': 'Tarayıcı yanıt vermedi. Tekrar deneyin.',
+  'invalid-command': 'Bu sekme işlemi desteklenmiyor.',
+  'invalid-url': 'Yalnızca geçerli HTTP veya HTTPS adresleri açılabilir.',
+  'tab-create-failed': 'Yeni sekme açılamadı.',
+  'tab-not-found': 'Sekme bulunamadı veya yönetilemiyor.',
+  'tab-close-cancelled': 'Sekme kapatma işlemi iptal edildi.'
 };
 
 const policyGroups = [
@@ -59,7 +66,6 @@ const policyGroups = [
       { id: 'theme-preset', label: 'Tema', help: 'Arayüzün renk temasını seç.', type: 'select', value: 'system', choices: [['system', 'Sistem'], ['dark', 'Koyu'], ['light', 'Açık'], ['catppuccin', 'Catppuccin'], ['cyberpunk', 'Cyberpunk'], ['dracula', 'Dracula'], ['nord', 'Nord'], ['oled', 'OLED'], ['emerald', 'Emerald'], ['sunset', 'Gün Batımı'], ['forest', 'Orman'], ['rose', 'Gül'], ['slate', 'Arduvaz']] },
       { id: 'bookmarks-bar', label: 'Yer imleri çubuğu', help: 'Çubuğun görünme biçimini seç.', type: 'select', value: 'auto', choices: [['auto', 'Otomatik'], ['always', 'Her zaman'], ['never', 'Gizli']] },
       { id: 'sidebar-side', label: 'Sol menü konumu', help: 'Ana araç menüsünü yerleştir.', type: 'select', value: 'left', choices: [['left', 'Sol'], ['right', 'Sağ']] },
-      { id: 'side-panel-side', label: 'Yan panel konumu', help: 'Yer imleri ve geçmiş panellerini yerleştir.', type: 'select', value: 'right', choices: [['left', 'Sol'], ['right', 'Sağ']] },
       { id: 'page-zoom', label: 'Varsayılan sayfa yakınlaştırma', help: 'Siteye özel yakınlaştırma olmadığında kullanılır.', type: 'select', value: '100', choices: [['75', '%75'], ['90', '%90'], ['100', '%100'], ['110', '%110'], ['125', '%125'], ['150', '%150']] },
       { id: 'font-scale', label: 'Arayüz yazı boyutu', help: 'Yalnızca arayüz yazı boyutunu değiştirir.', type: 'number', value: 100, min: 80, max: 150, step: 5, suffix: '%' },
       { id: 'ui-scale', label: 'Arayüz ölçeği', help: 'Düğme ve araç çubuklarının boyutunu değiştirir.', type: 'number', value: 100, min: 85, max: 125, step: 5, suffix: '%' },
@@ -78,7 +84,7 @@ const policyGroups = [
       { id: 'track-protect', label: 'İzleyici koruması', help: 'Bilinen izleyici alan adlarını engelle.', type: 'toggle', value: true },
       { id: 'https-only', label: 'Yalnızca HTTPS', help: 'HTTP adreslerini güvenli HTTPS sürümüne yükseltmeyi dene.', type: 'toggle', value: true },
       { id: 'do-not-track', label: 'Takip etme isteği', help: 'Sitelerden takip etmeme tercihini iste.', type: 'toggle', value: true },
-      { id: 'block-third-party-cookies', label: 'Üçüncü taraf çerezlerini engelle', help: 'Siteler arası çerez erişimini sınırla.', type: 'toggle', value: true }
+      { id: 'block-third-party-cookies', label: 'Üçüncü taraf çerezlerini engelle', help: 'Chromium’un yerleşik korumasını kullanır; değişiklik yeniden başlatmadan sonra uygulanır.', type: 'toggle', value: true }
     ]
   },
   {
@@ -405,6 +411,47 @@ function useAdminPassword() {
   return adminPassword;
 }
 
+function renderBrowserTabs(tabs) {
+  const list = byId('browser-tab-list');
+  list.replaceChildren();
+  byId('browser-tab-empty').hidden = tabs.length > 0;
+  if (!tabs.length) byId('browser-tab-empty').textContent = 'Gösterilecek normal web sekmesi yok.';
+  for (const tab of tabs) {
+    const row = document.createElement('div');
+    row.className = 'browser-tab-row';
+    const info = document.createElement('div');
+    info.className = 'device-info';
+    const title = document.createElement('strong');
+    title.textContent = tab.title || tab.origin;
+    const details = document.createElement('small');
+    details.textContent = tab.origin + (tab.active ? ' · etkin' : '') + (tab.sleeping ? ' · uyutulmuş' : '');
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'button button-danger';
+    close.textContent = 'Kapat';
+    close.addEventListener('click', async () => {
+      close.disabled = true;
+      try {
+        await call('browser-tabs', useAdminPassword(), 'close', tab.id);
+        await refreshBrowserTabs();
+      } catch (error) {
+        setMessage(byId('browser-tab-message'), messageFor(error.message), 'error');
+      } finally {
+        if (close.isConnected) close.disabled = false;
+      }
+    });
+    info.append(title, details);
+    row.append(info, close);
+    list.append(row);
+  }
+}
+
+async function refreshBrowserTabs() {
+  const result = await call('browser-tabs', useAdminPassword(), 'list');
+  renderBrowserTabs(result.tabs);
+  setMessage(byId('browser-tab-message'), '', '');
+}
+
 async function handlePairingRequest(action, request) {
   try {
     const result = await call(action, useAdminPassword(), request.id);
@@ -427,6 +474,7 @@ async function revokeDevice(device) {
 byId('refresh').addEventListener('click', async () => {
   try {
     await refreshState();
+    if (unlocked) await refreshBrowserTabs();
     setMessage(byId('access-message'), '', '');
   } catch (error) {
     byId('connection-state').textContent = messageFor(error.message);
@@ -453,6 +501,7 @@ byId('access-form').addEventListener('submit', async (event) => {
     byId('admin-password-confirm').value = '';
     setMessage(message, 'Erişim doğrulandı.', 'success');
     await refreshState();
+    await refreshBrowserTabs();
   } catch (error) {
     if (error.message !== 'cancelled') setMessage(message, messageFor(error.message), 'error');
   }
@@ -464,8 +513,27 @@ byId('lock-panel').addEventListener('click', () => {
   pairingCode = '';
   pairingExpiresAt = 0;
   inviteExpiresAt = 0;
+  renderBrowserTabs([]);
+  byId('browser-tab-empty').textContent = 'Sekme listesi henüz yüklenmedi.';
   renderExpiry();
   refreshState().catch((error) => setMessage(byId('access-message'), messageFor(error.message), 'error'));
+});
+
+byId('browser-tabs-refresh').addEventListener('click', () => {
+  refreshBrowserTabs().catch((error) =>
+    setMessage(byId('browser-tab-message'), messageFor(error.message), 'error'));
+});
+
+byId('browser-tab-open-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const input = byId('browser-tab-url');
+  try {
+    await call('browser-tabs', useAdminPassword(), 'open', input.value.trim());
+    input.value = '';
+    await refreshBrowserTabs();
+  } catch (error) {
+    setMessage(byId('browser-tab-message'), messageFor(error.message), 'error');
+  }
 });
 
 byId('server-toggle').addEventListener('click', async () => {

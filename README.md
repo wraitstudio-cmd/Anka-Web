@@ -92,6 +92,7 @@ Anka Web, `latest.yml` dosyasını tek kaynak olarak kullanır. Yeni sürüm yay
 - Web sitesi otomatik olarak yeni sürümü gösterir.
 - PowerShell / Linux komutu bir sonraki çalıştırmada en son sürümü indirir.
 - Kullanıcının hiçbir şey yapmasına gerek kalmaz.
+- İlk kurulum ekranı güncellemenin gerçek indirme ilerlemesini gösterir; bağlantı yoksa güncelleme ertelenip uygulama açılabilir.
 
 ---
 

@@ -39,7 +39,6 @@ const POLICY_SETTING_RULES = Object.freeze({
     'theme-preset': ['system', 'dark', 'light', 'catppuccin', 'cyberpunk', 'dracula', 'nord', 'oled', 'emerald', 'sunset', 'forest', 'rose', 'slate'],
     'bookmarks-bar': ['auto', 'always', 'never'],
     'sidebar-side': ['left', 'right'],
-    'side-panel-side': ['left', 'right'],
     'page-zoom': ['75', '90', '100', '110', '125', '150'],
     'search-engine': ['google', 'yandex', 'bing', 'duckduckgo', 'ecosia', 'brave'],
     'max-live-tabs': { min: 1, max: 30 },
@@ -199,7 +198,7 @@ function validatePolicy(payload) {
 }
 
 function createSchoolManagement(options) {
-    const { app, ipcMain, safeStorage, getDataPath, isConfigWindow, applyPolicy, dialog, getWindow } = options;
+    const { app, ipcMain, safeStorage, getDataPath, isConfigWindow, isSchoolManagementWindow, manageBrowserTabs, applyPolicy, dialog, getWindow } = options;
     const storePath = path.join(getDataPath(), MANAGEMENT_FILE);
     const clientPath = path.join(getDataPath(), CLIENT_FILE);
     let server = null;
@@ -711,6 +710,19 @@ function createSchoolManagement(options) {
     register('authenticate', (_event, password) => {
         const checked = requireAdmin(password);
         return checked.ok ? { ok: true } : checked;
+    });
+
+    register('browser-tabs', async (event, password, command, payload) => {
+        if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+            typeof isSchoolManagementWindow !== 'function' || !isSchoolManagementWindow(event.sender)) {
+            return { ok: false, error: 'not-authorized' };
+        }
+        const checked = requireAdmin(password);
+        if (!checked.ok) return checked;
+        if (!['list', 'open', 'close'].includes(command) || typeof manageBrowserTabs !== 'function') {
+            return { ok: false, error: 'invalid-command' };
+        }
+        return manageBrowserTabs(command, payload);
     });
 
     register('setup', (_event, password) => {

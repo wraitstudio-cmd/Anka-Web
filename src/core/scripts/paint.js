@@ -2,11 +2,17 @@
 
 const canvas = document.querySelector('#main-canvas');
 const ctx = canvas ? canvas.getContext('2d', { alpha: true }) : null;
+const textCanvas = document.querySelector('#text-canvas');
+const textCtx = textCanvas ? textCanvas.getContext('2d', { alpha: true }) : null;
+const previewCanvas = document.querySelector('#preview-canvas');
+const previewCtx = previewCanvas ? previewCanvas.getContext('2d', { alpha: true }) : null;
 const captureImage = document.getElementById('capture-image');
 const captureCanvas = document.getElementById('capture-canvas');
 const captureWorkspace = document.getElementById('capture-workspace');
 const captureCtx = captureCanvas ? captureCanvas.getContext('2d', { willReadFrequently: true }) : null;
 const paintCursor = document.getElementById('paint-cursor');
+const paintPreview = document.getElementById('paint-preview');
+const paintPreviewCtx = paintPreview ? paintPreview.getContext('2d', { alpha: true }) : null;
 
 let drawing = false;
 let paintOpen = false;
@@ -20,10 +26,20 @@ let pageInteraction = false;
 let laserPointerActive = false;
 let timerToolId = 0;
 let activePointerId = null;
+let lastDrawPoint = null;
+let activeStrokeCtx = null;
+let activeStrokeTool = '';
+let activeStrokeUsesPreview = false;
+let activeStrokeBounds = null;
 
 const undoStack = [];
 const redoStack = [];
+const undoTextStack = [];
+const redoTextStack = [];
 const MAX_UNDO = 20;
+const TEXT_STORAGE_KEY = 'anka-drawing-text-v1';
+let textObjects = [];
+let textObjectsLoaded = false;
 let lowEndPaintMode = null;
 
 let persistentCanvasState = null;
@@ -39,7 +55,6 @@ let selectionStartClientY = 0;
 let shapeStartX = 0;
 let shapeStartY = 0;
 let isShapeDrawing = false;
-let shapeSnapshot = null;
 let shapeFrameId = 0;
 let pendingShapePoint = null;
 
@@ -47,6 +62,7 @@ let captureDrawing = false;
 let captureShapeDrawing = false;
 let captureShapeStartX = 0;
 let captureShapeStartY = 0;
+let captureLastPoint = null;
 let captureShapeSnapshot = null;
 let captureSourceRect = null;
 let captureZoom = 1;
@@ -75,6 +91,104 @@ function writeStorage(key, value) {
 
 function removeStorage(key) {
   try { localStorage.removeItem(key); } catch (error) {}
+}
+
+function copyTextObjects() {
+  return textObjects.map((item) => ({ ...item }));
+}
+
+function persistTextObjects() {
+  if (!canvas) return;
+  writeStorage(TEXT_STORAGE_KEY, JSON.stringify({
+    width: canvas.width,
+    height: canvas.height,
+    objects: textObjects
+  }));
+}
+
+function loadTextObjects() {
+  if (textObjectsLoaded || !canvas) return;
+  textObjectsLoaded = true;
+  const raw = readStorage(TEXT_STORAGE_KEY, '');
+  if (!raw) return;
+  try {
+    const saved = JSON.parse(raw);
+    if (!saved || !Array.isArray(saved.objects)) throw new Error('invalid-text-state');
+    const savedWidth = Number(saved.width) || canvas.width;
+    const savedHeight = Number(saved.height) || canvas.height;
+    const scaleX = canvas.width / Math.max(1, savedWidth);
+    const scaleY = canvas.height / Math.max(1, savedHeight);
+    textObjects = saved.objects.filter((item) =>
+      item && typeof item.text === 'string' && item.text.length <= 4000 &&
+      Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y)) &&
+      Number.isFinite(Number(item.fontPx)) && typeof item.color === 'string'
+    ).slice(0, 100).map((item) => ({
+      id: String(item.id || ''),
+      text: item.text,
+      x: Number(item.x) * scaleX,
+      y: Number(item.y) * scaleY,
+      fontPx: Math.max(10, Math.min(128, Number(item.fontPx) * scaleX)),
+      color: /^#[0-9a-f]{6}$/i.test(item.color) ? item.color : '#ff4757'
+    }));
+    persistTextObjects();
+  } catch (error) {
+    console.error('Kalem metinleri yüklenemedi:', error);
+    removeStorage(TEXT_STORAGE_KEY);
+  }
+}
+
+function textObjectLayout(item, targetCtx = textCtx) {
+  if (!targetCtx || !canvas) return null;
+  const fontPx = Math.max(10, Math.min(128, Number(item.fontPx) || 24));
+  const x = Math.max(0, Math.min(canvas.width, Number(item.x) || 0));
+  const y = Math.max(0, Math.min(canvas.height, Number(item.y) || 0));
+  const maxWidth = Math.max(fontPx, canvas.width - x - fontPx / 2);
+  targetCtx.font = `${fontPx}px Arial`;
+  const lines = [];
+  for (const paragraph of String(item.text || '').split(/\r?\n/)) {
+    let line = '';
+    for (const word of paragraph.split(/\s+/)) {
+      const candidate = line ? line + ' ' + word : word;
+      if (line && targetCtx.measureText(candidate).width > maxWidth) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = candidate;
+      }
+    }
+    if (line) lines.push(line);
+    else lines.push('');
+  }
+  const width = Math.min(maxWidth, Math.max(fontPx, ...lines.map((line) => targetCtx.measureText(line).width)));
+  return { x, y, fontPx, lines, width, height: lines.length * fontPx };
+}
+
+function renderTextObjects() {
+  if (!textCtx || !textCanvas || !canvas) return;
+  loadTextObjects();
+  textCtx.clearRect(0, 0, textCanvas.width, textCanvas.height);
+  textObjects.forEach((item) => {
+    const layout = textObjectLayout(item);
+    if (!layout) return;
+    textCtx.save();
+    textCtx.font = `${layout.fontPx}px Arial`;
+    textCtx.fillStyle = item.color;
+    textCtx.globalAlpha = 1;
+    layout.lines.forEach((line, index) => {
+      if (line) textCtx.fillText(line, layout.x, layout.y + layout.fontPx * (index + 1), Math.max(layout.fontPx, canvas.width - layout.x - layout.fontPx / 2));
+    });
+    textCtx.restore();
+  });
+}
+
+function scaleTextObjects(scaleX, scaleY) {
+  if (!textObjectsLoaded || !Number.isFinite(scaleX) || !Number.isFinite(scaleY)) return;
+  textObjects.forEach((item) => {
+    item.x *= scaleX;
+    item.y *= scaleY;
+    item.fontPx *= scaleX;
+  });
+  persistTextObjects();
 }
 
 function isLowEndPaintMode() {
@@ -318,11 +432,24 @@ function initCanvas(force = false) {
   }
 
   if (sizeChanged) {
+    const oldWidth = canvas.width;
+    const oldHeight = canvas.height;
     canvas.width = width;
     canvas.height = height;
+    if (textCanvas) {
+      textCanvas.width = width;
+      textCanvas.height = height;
+    }
+    if (previewCanvas) {
+      previewCanvas.width = width;
+      previewCanvas.height = height;
+    }
+    if (textObjectsLoaded) scaleTextObjects(width / Math.max(1, oldWidth), height / Math.max(1, oldHeight));
     invalidateRect();
   }
 
+  loadTextObjects();
+  renderTextObjects();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
@@ -338,21 +465,36 @@ function initCanvas(force = false) {
 
 function saveState() {
   if (!canvas) return;
-  const undoLimit = isLowEndPaintMode() ? 8 : MAX_UNDO;
-  if (undoStack.length >= undoLimit) disposeSnapshot(undoStack.shift());
+  const bytesPerSnapshot = Math.max(1, canvas.width * canvas.height * 4);
+  const memoryBudget = isLowEndPaintMode() ? 32 * 1024 * 1024 : 96 * 1024 * 1024;
+  const undoLimit = Math.max(2, Math.min(isLowEndPaintMode() ? 8 : MAX_UNDO, Math.floor(memoryBudget / bytesPerSnapshot)));
+  if (undoStack.length >= undoLimit) {
+    disposeSnapshot(undoStack.shift());
+    undoTextStack.shift();
+  }
   const snapshot = createSnapshot();
-  if (snapshot) undoStack.push(snapshot);
+  if (snapshot) {
+    undoStack.push(snapshot);
+    undoTextStack.push(copyTextObjects());
+  }
   for (const item of redoStack) disposeSnapshot(item);
   redoStack.length = 0;
+  redoTextStack.length = 0;
 }
 
 async function undo() {
   if (!canvas || undoStack.length === 0) return;
   const current = createSnapshot();
   const last = undoStack.pop();
-  if (current) redoStack.push(current);
+  if (current) {
+    redoStack.push(current);
+    redoTextStack.push(copyTextObjects());
+  }
+  textObjects = undoTextStack.pop() || [];
   await restoreSnapshot(last);
   disposeSnapshot(last);
+  renderTextObjects();
+  persistTextObjects();
   try { setPersistentState(canvas.toDataURL('image/png')); } catch (error) {}
   persistDrawing();
 }
@@ -361,9 +503,15 @@ async function redo() {
   if (!canvas || redoStack.length === 0) return;
   const current = createSnapshot();
   const next = redoStack.pop();
-  if (current) undoStack.push(current);
+  if (current) {
+    undoStack.push(current);
+    undoTextStack.push(copyTextObjects());
+  }
+  textObjects = redoTextStack.pop() || [];
   await restoreSnapshot(next);
   disposeSnapshot(next);
+  renderTextObjects();
+  persistTextObjects();
   try { setPersistentState(canvas.toDataURL('image/png')); } catch (error) {}
   persistDrawing();
 }
@@ -375,6 +523,12 @@ function clearCanvas() {
   for (const item of redoStack) disposeSnapshot(item);
   undoStack.length = 0;
   redoStack.length = 0;
+  undoTextStack.length = 0;
+  redoTextStack.length = 0;
+  textObjects = [];
+  textObjectsLoaded = true;
+  if (textCtx && textCanvas) textCtx.clearRect(0, 0, textCanvas.width, textCanvas.height);
+  removeStorage(TEXT_STORAGE_KEY);
   persistentCanvasState = null;
   persistentStateSrc = null;
   persistentStateImage = null;
@@ -386,44 +540,70 @@ function clearCanvas() {
   removeStorage('anka-drawing-local');
 }
 
-function applyStyles() {
+function applyStyles(targetCtx = ctx) {
+  if (!targetCtx) return;
   const colorEl = document.getElementById('p-color');
   const widthEl = document.getElementById('p-width');
-  const opacityEl = document.getElementById('p-opacity');
   const color = colorEl ? colorEl.value : '#ff4757';
   const width = widthEl ? (parseInt(widthEl.value, 10) || 4) : 4;
-  const opacity = opacityEl ? (parseInt(opacityEl.value, 10) || 100) / 100 : 1;
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = tool === 'pencil' ? Math.min(width, 2) : tool === 'marker' ? Math.max(width, 14) : tool === 'brush' ? Math.max(width, 10) : tool === 'chalk' ? Math.max(width, 7) : width;
-  ctx.globalAlpha = opacity;
-  ctx.shadowBlur = 0;
-  ctx.shadowColor = 'transparent';
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.setLineDash(tool === 'chalk' ? [Math.max(1, width * 0.4), Math.max(1, width * 0.22)] : []);
+  const opacity = getPaintOpacity();
+  targetCtx.strokeStyle = color;
+  targetCtx.fillStyle = color;
+  targetCtx.lineWidth = tool === 'pencil' ? Math.min(width, 2) : tool === 'marker' ? Math.max(width, 14) : tool === 'brush' ? Math.max(width, 10) : tool === 'chalk' ? Math.max(width, 7) : width;
+  targetCtx.globalAlpha = opacity;
+  targetCtx.shadowBlur = 0;
+  targetCtx.shadowColor = 'transparent';
+  targetCtx.lineCap = 'round';
+  targetCtx.lineJoin = 'round';
+  targetCtx.setLineDash(tool === 'chalk' ? [Math.max(1, width * 0.4), Math.max(1, width * 0.22)] : []);
   if (tool === 'neon') {
-    ctx.shadowBlur = 15;
-    ctx.shadowColor = color;
+    targetCtx.shadowBlur = 15;
+    targetCtx.shadowColor = color;
   } else if (tool === 'highlighter' || tool === 'marker') {
-    ctx.globalAlpha = opacity * 0.35;
-    ctx.lineWidth = Math.max(width, 18);
+    targetCtx.globalAlpha = opacity * 0.35;
+    targetCtx.lineWidth = Math.max(width, 18);
   } else if (tool === 'brush') {
-    ctx.globalAlpha = opacity * 0.75;
-    ctx.shadowBlur = 2;
-    ctx.shadowColor = color;
+    targetCtx.globalAlpha = opacity * 0.75;
+    targetCtx.shadowBlur = 2;
+    targetCtx.shadowColor = color;
   } else if (tool === 'chalk') {
-    ctx.globalAlpha = opacity * 0.78;
+    targetCtx.globalAlpha = opacity * 0.78;
   }
+}
+
+function getPaintOpacity() {
+  const opacityEl = document.getElementById('p-opacity');
+  const percent = opacityEl ? Number(opacityEl.value) : 100;
+  return Number.isFinite(percent) ? Math.max(0.1, Math.min(1, percent / 100)) : 1;
+}
+
+function getHighlighterOpacity() {
+  return getPaintOpacity() * 0.35;
+}
+
+function trackPreviewStrokePoint(point) {
+  if (!activeStrokeUsesPreview || !activeStrokeCtx || !canvas) return;
+  const padding = Math.max(2, activeStrokeCtx.lineWidth / 2 + 2);
+  const left = Math.max(0, Math.floor(point.x - padding));
+  const top = Math.max(0, Math.floor(point.y - padding));
+  const right = Math.min(canvas.width, Math.ceil(point.x + padding));
+  const bottom = Math.min(canvas.height, Math.ceil(point.y + padding));
+  if (!activeStrokeBounds) {
+    activeStrokeBounds = { left, top, right, bottom };
+    return;
+  }
+  activeStrokeBounds.left = Math.min(activeStrokeBounds.left, left);
+  activeStrokeBounds.top = Math.min(activeStrokeBounds.top, top);
+  activeStrokeBounds.right = Math.max(activeStrokeBounds.right, right);
+  activeStrokeBounds.bottom = Math.max(activeStrokeBounds.bottom, bottom);
 }
 
 function applyCaptureStyles() {
   const colorEl = document.getElementById('p-color');
   const widthEl = document.getElementById('p-width');
-  const opacityEl = document.getElementById('p-opacity');
   const color = colorEl ? colorEl.value : '#ff4757';
   const width = widthEl ? (parseInt(widthEl.value, 10) || 4) : 4;
-  const opacity = opacityEl ? (parseInt(opacityEl.value, 10) || 100) / 100 : 1;
+  const opacity = getPaintOpacity();
   captureCtx.strokeStyle = color;
   captureCtx.fillStyle = color;
   captureCtx.lineWidth = tool === 'pencil' ? Math.min(width, 2) : (tool === 'highlighter' || tool === 'marker') ? Math.max(width, 18) : tool === 'brush' ? Math.max(width, 10) : tool === 'chalk' ? Math.max(width, 7) : width;
@@ -469,29 +649,29 @@ function drawArrow(targetCtx, x1, y1, x2, y2) {
   targetCtx.restore();
 }
 
-function drawShape(x1, y1, x2, y2, currentTool) {
-  if (!ctx) return;
-  ctx.beginPath();
-  applyStyles();
+function drawShape(x1, y1, x2, y2, currentTool, targetCtx = ctx) {
+  if (!targetCtx) return;
+  targetCtx.beginPath();
+  applyStyles(targetCtx);
   if (currentTool === 'line') {
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
+    targetCtx.moveTo(x1, y1);
+    targetCtx.lineTo(x2, y2);
+    targetCtx.stroke();
   } else if (currentTool === 'rect') {
     const w = x2 - x1;
     const h = y2 - y1;
-    if (isFilled) ctx.fillRect(x1, y1, w, h);
-    ctx.strokeRect(x1, y1, w, h);
+    if (isFilled) targetCtx.fillRect(x1, y1, w, h);
+    targetCtx.strokeRect(x1, y1, w, h);
   } else if (currentTool === 'circle') {
     const radiusX = Math.abs(x2 - x1) / 2;
     const radiusY = Math.abs(y2 - y1) / 2;
     const centerX = x1 + (x2 - x1) / 2;
     const centerY = y1 + (y2 - y1) / 2;
-    ctx.ellipse(centerX, centerY, radiusX, radiusY, 0, 0, Math.PI * 2);
-    if (isFilled) ctx.fill();
-    ctx.stroke();
+    targetCtx.ellipse(centerX, centerY, radiusX, radiusY, 0, 0, Math.PI * 2);
+    if (isFilled) targetCtx.fill();
+    targetCtx.stroke();
   } else if (currentTool === 'arrow') {
-    drawArrow(ctx, x1, y1, x2, y2);
+    drawArrow(targetCtx, x1, y1, x2, y2);
   }
 }
 
@@ -550,15 +730,30 @@ function startDrawing(e, clientX, clientY) {
     shapeStartY = point.y;
     pendingShapePoint = point;
     saveState();
-    try { shapeSnapshot = ctx.getImageData(0, 0, canvas.width, canvas.height); } catch (error) { shapeSnapshot = null; }
+    if (previewCtx) previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
     return;
   }
 
   drawing = true;
   saveState();
-  ctx.beginPath();
-  ctx.moveTo(point.x, point.y);
-  applyStyles();
+  lastDrawPoint = point;
+  activeStrokeTool = tool;
+  activeStrokeUsesPreview = tool === 'highlighter' && !!previewCtx;
+  activeStrokeCtx = activeStrokeUsesPreview ? previewCtx : ctx;
+  if (activeStrokeUsesPreview) {
+    previewCanvas.style.opacity = String(getHighlighterOpacity());
+  }
+  const strokeCtx = activeStrokeCtx;
+  strokeCtx.beginPath();
+  strokeCtx.moveTo(point.x, point.y);
+  applyStyles(strokeCtx);
+  if (activeStrokeUsesPreview) {
+    activeStrokeBounds = null;
+    trackPreviewStrokePoint(point);
+    previewCtx.globalAlpha = 1;
+    previewCtx.shadowBlur = 0;
+    previewCtx.shadowColor = 'transparent';
+  }
 }
 
 function draw(e, clientX, clientY) {
@@ -580,16 +775,22 @@ function draw(e, clientX, clientY) {
     return;
   }
 
-  if (isShapeDrawing && shapeSnapshot) {
+  if (isShapeDrawing && previewCtx) {
     pendingShapePoint = point;
     scheduleShapePreview();
     return;
   }
 
   if (!drawing) return;
-  ctx.globalCompositeOperation = tool === 'eraser' ? 'destination-out' : 'source-over';
-  ctx.lineTo(point.x, point.y);
-  ctx.stroke();
+  const strokeCtx = activeStrokeCtx || ctx;
+  strokeCtx.globalCompositeOperation = activeStrokeTool === 'eraser' ? 'destination-out' : 'source-over';
+  if (!lastDrawPoint) lastDrawPoint = point;
+  strokeCtx.beginPath();
+  strokeCtx.moveTo(lastDrawPoint.x, lastDrawPoint.y);
+  strokeCtx.lineTo(point.x, point.y);
+  strokeCtx.stroke();
+  trackPreviewStrokePoint(point);
+  lastDrawPoint = point;
 }
 
 function stopDrawing(e) {
@@ -617,15 +818,40 @@ function stopDrawing(e) {
     shapeFrameId = 0;
     pendingShapePoint = null;
     isShapeDrawing = false;
-    shapeSnapshot = null;
+    if (previewCtx && ctx) {
+      ctx.drawImage(previewCanvas, 0, 0);
+      previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+    }
     try { setPersistentState(canvas.toDataURL('image/png')); } catch (error) {}
     persistDrawing();
     return;
   }
 
   if (drawing) {
-    try { ctx.closePath(); } catch (error) {}
+    const strokeCtx = activeStrokeCtx || ctx;
+    try { strokeCtx.closePath(); } catch (error) {}
+    if (activeStrokeUsesPreview) {
+      const bounds = activeStrokeBounds;
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = getHighlighterOpacity();
+      if (bounds) {
+        const width = bounds.right - bounds.left;
+        const height = bounds.bottom - bounds.top;
+        if (width > 0 && height > 0) {
+          ctx.drawImage(previewCanvas, bounds.left, bounds.top, width, height, bounds.left, bounds.top, width, height);
+          previewCtx.clearRect(bounds.left, bounds.top, width, height);
+        }
+      }
+      ctx.restore();
+      previewCanvas.style.opacity = '';
+    }
     drawing = false;
+    lastDrawPoint = null;
+    activeStrokeCtx = null;
+    activeStrokeTool = '';
+    activeStrokeUsesPreview = false;
+    activeStrokeBounds = null;
     try { setPersistentState(canvas.toDataURL('image/png')); } catch (error) {}
     persistDrawing();
   }
@@ -635,18 +861,17 @@ function scheduleShapePreview() {
   if (shapeFrameId) return;
   shapeFrameId = requestAnimationFrame(() => {
     shapeFrameId = 0;
-    if (isShapeDrawing && shapeSnapshot && pendingShapePoint) renderShapePreview(pendingShapePoint);
+    if (isShapeDrawing && previewCtx && pendingShapePoint) renderShapePreview(pendingShapePoint);
   });
 }
 
 function renderShapePreview(point) {
-  if (!shapeSnapshot || !ctx) return;
-  try { ctx.putImageData(shapeSnapshot, 0, 0); } catch (error) { return; }
-  applyStyles();
-  drawShape(shapeStartX, shapeStartY, point.x, point.y, tool);
+  if (!previewCtx) return;
+  previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+  drawShape(shapeStartX, shapeStartY, point.x, point.y, tool, previewCtx);
 }
 
-function openTextInput(x, y) {
+function openTextInput(x, y, existingText = null) {
   if (!canvas || !ctx) return;
   const existing = document.getElementById('canvas-text-input');
   if (existing) {
@@ -657,7 +882,7 @@ function openTextInput(x, y) {
   const widthEl = document.getElementById('p-width');
   const colorEl = document.getElementById('p-color');
   const defaultFontPx = Math.max(10, Math.min(128, ((widthEl ? parseInt(widthEl.value, 10) : 4) || 4) * 4 + 10));
-  const fontColor = colorEl ? colorEl.value : '#ff4757';
+  const fontColor = existingText ? existingText.color : colorEl ? colorEl.value : '#ff4757';
 
   const rect = getCanvasRect();
   const scaleX = rect.width / Math.max(1, canvas.width);
@@ -670,7 +895,9 @@ function openTextInput(x, y) {
   editor.addEventListener('pointerdown', (event) => event.stopPropagation());
   const input = document.createElement('textarea');
   input.setAttribute('aria-label', 'Çizime eklenecek metin');
-  input.placeholder = 'Metnini yaz…';
+  input.placeholder = existingText ? 'Metni düzenle…' : 'Metnini yaz…';
+  input.maxLength = 4000;
+  input.value = existingText ? existingText.text : '';
   input.rows = 2;
   input.style.cssText = 'display:block;width:100%;min-height:54px;padding:8px;resize:vertical;border:1px solid var(--border-color,#343946);border-radius:7px;background:var(--input-bg,#111318);color:inherit;font:14px system-ui,sans-serif;box-sizing:border-box;touch-action:manipulation;';
   const sizeRow = document.createElement('label');
@@ -680,12 +907,19 @@ function openTextInput(x, y) {
   size.type = 'range';
   size.min = '10';
   size.max = '128';
-  size.value = String(defaultFontPx);
+  const initialFontPx = existingText ? existingText.fontPx : defaultFontPx;
+  size.value = String(initialFontPx);
   size.style.cssText = 'flex:1;min-width:60px;min-height:30px;accent-color:#ff4757;touch-action:manipulation;';
   const sizeValue = document.createElement('output');
-  sizeValue.textContent = defaultFontPx + ' px';
+  sizeValue.textContent = initialFontPx + ' px';
   sizeRow.append(size, sizeValue);
   size.addEventListener('input', () => { sizeValue.textContent = size.value + ' px'; });
+  const textColor = document.createElement('input');
+  textColor.type = 'color';
+  textColor.value = fontColor;
+  textColor.setAttribute('aria-label', 'Metin rengi');
+  textColor.style.cssText = 'width:38px;height:34px;padding:2px;border:1px solid var(--border-color,#343946);border-radius:7px;background:var(--input-bg,#111318);touch-action:manipulation;';
+  sizeRow.append(textColor);
   const actions = document.createElement('div');
   actions.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';
   const cancel = document.createElement('button');
@@ -695,7 +929,7 @@ function openTextInput(x, y) {
   const insert = document.createElement('button');
   insert.type = 'button';
   insert.dataset.textCommit = 'true';
-  insert.textContent = 'Ekle';
+  insert.textContent = existingText ? 'Güncelle' : 'Ekle';
   insert.style.cssText = 'min-width:64px;min-height:38px;border:0;border-radius:7px;background:#ff4757;color:#fff;font-weight:650;touch-action:manipulation;';
   actions.append(cancel, insert);
   editor.append(input, sizeRow, actions);
@@ -707,36 +941,32 @@ function openTextInput(x, y) {
     const value = input.value.trim();
     const fontPx = Number(size.value) || defaultFontPx;
     editor.remove();
-    if (!value) return;
-    saveState();
-    ctx.save();
-    ctx.font = `${fontPx}px Arial`;
-    ctx.fillStyle = fontColor;
-    ctx.globalAlpha = 1;
-    ctx.shadowBlur = 0;
-    const maxWidth = Math.max(fontPx, canvas.width - x - fontPx / 2);
-    let lineIndex = 0;
-    for (const paragraph of value.split(/\r?\n/)) {
-      let line = '';
-      for (const word of paragraph.split(/\s+/)) {
-        const candidate = line ? line + ' ' + word : word;
-        if (line && ctx.measureText(candidate).width > maxWidth) {
-          ctx.fillText(line, x, y + fontPx * (lineIndex + 1), maxWidth);
-          lineIndex++;
-          line = word;
-        } else {
-          line = candidate;
-        }
-      }
-      if (line) {
-        ctx.fillText(line, x, y + fontPx * (lineIndex + 1), maxWidth);
-        lineIndex++;
-      } else {
-        lineIndex++;
-      }
+    if (!value && !existingText) return;
+    if (!existingText && textObjects.length >= 100) {
+      if (typeof showToast === 'function') showToast('Bir çizimde en fazla 100 metin nesnesi kullanılabilir.', 'error');
+      return;
     }
-    ctx.restore();
-    try { setPersistentState(canvas.toDataURL('image/png')); } catch (error) {}
+    saveState();
+    if (existingText) {
+      if (value) {
+        existingText.text = value;
+        existingText.fontPx = fontPx;
+        existingText.color = textColor.value;
+      } else {
+        textObjects = textObjects.filter((item) => item !== existingText);
+      }
+    } else {
+      textObjects.push({
+        id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(Date.now()) + Math.random(),
+        text: value,
+        x,
+        y,
+        fontPx,
+        color: textColor.value
+      });
+    }
+    renderTextObjects();
+    persistTextObjects();
     persistDrawing();
   };
 
@@ -750,6 +980,16 @@ function openTextInput(x, y) {
   });
   cancel.addEventListener('click', () => editor.remove());
   insert.addEventListener('click', commit);
+}
+
+function findTextObject(point) {
+  for (let index = textObjects.length - 1; index >= 0; index--) {
+    const item = textObjects[index];
+    const layout = textObjectLayout(item);
+    if (layout && point.x >= layout.x && point.x <= layout.x + layout.width &&
+        point.y >= layout.y && point.y <= layout.y + layout.height) return item;
+  }
+  return null;
 }
 
 function updatePaintCursor(event) {
@@ -787,7 +1027,7 @@ function hidePaintCursor() {
 function applyTouchModePreference() {
   let stored = readStorage('set_touch-mode', null);
   if (stored === null) {
-    stored = 'true';
+    stored = 'false';
     writeStorage('set_touch-mode', stored);
   }
   const enabled = stored === 'true';
@@ -807,13 +1047,19 @@ function resetPaintLayerForStartup() {
     canvas.style.pointerEvents = 'none';
     canvas.style.touchAction = 'auto';
   }
+  if (previewCtx && previewCanvas) previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
 }
 
 function initializePaintSurface() {
+  const layer = document.getElementById('draw-layer');
+  const container = document.querySelector('.main-container');
+  if (layer && container && layer.parentElement !== container) container.appendChild(layer);
+  const menu = document.getElementById('paint-menu');
+  if (menu && container && menu.parentElement !== container) container.appendChild(menu);
+  if (paintCursor && container && paintCursor.parentElement !== container) container.appendChild(paintCursor);
   applyTouchModePreference();
   resetPaintLayerForStartup();
   initCanvas(true);
-  const layer = document.getElementById('draw-layer');
   if (layer && typeof ResizeObserver === 'function') {
     let resizeFrame = 0;
     const observer = new ResizeObserver(() => {
@@ -827,8 +1073,34 @@ function initializePaintSurface() {
   }
 }
 
+function updatePaintPreview() {
+  if (!paintPreview || !paintPreviewCtx) return;
+  const color = document.getElementById('p-color')?.value || '#ff3b30';
+  const widthInput = document.getElementById('p-width');
+  const baseWidth = Math.max(1, parseInt(widthInput?.value || '4', 10) || 4);
+  const previewWidth = tool === 'pencil' ? Math.min(baseWidth, 2) : ['marker', 'highlighter'].includes(tool) ? Math.max(baseWidth, 18) : tool === 'brush' ? Math.max(baseWidth, 10) : tool === 'chalk' ? Math.max(baseWidth, 7) : baseWidth;
+  paintPreviewCtx.clearRect(0, 0, paintPreview.width, paintPreview.height);
+  paintPreviewCtx.save();
+  paintPreviewCtx.strokeStyle = color;
+  paintPreviewCtx.fillStyle = color;
+  paintPreviewCtx.lineCap = 'round';
+  paintPreviewCtx.lineJoin = 'round';
+  paintPreviewCtx.lineWidth = previewWidth;
+  paintPreviewCtx.globalAlpha = tool === 'highlighter' ? 0.42 : tool === 'chalk' ? 0.78 : 1;
+  paintPreviewCtx.setLineDash(tool === 'chalk' ? [Math.max(1, previewWidth * 0.45), Math.max(1, previewWidth * 0.25)] : []);
+  paintPreviewCtx.shadowBlur = tool === 'neon' ? 12 : tool === 'brush' ? 2 : 0;
+  paintPreviewCtx.shadowColor = tool === 'neon' ? color : 'transparent';
+  paintPreviewCtx.beginPath();
+  paintPreviewCtx.moveTo(18, 31);
+  paintPreviewCtx.bezierCurveTo(58, 8, 88, 38, 125, 21);
+  paintPreviewCtx.bezierCurveTo(150, 9, 176, 34, 202, 14);
+  paintPreviewCtx.stroke();
+  paintPreviewCtx.restore();
+}
+
 function setTool(t) {
   tool = t;
+  updatePaintPreview();
   const buttons = document.querySelectorAll('.paint-menu .t-btn, .paint-menu-container .t-btn');
   buttons.forEach((button) => {
     if (!button.classList.contains('bg-btn') && !button.classList.contains('bg-color-btn')) button.classList.remove('active');
@@ -838,6 +1110,23 @@ function setTool(t) {
   if (paintCursor) paintCursor.style.display = ['pen', 'pencil', 'marker', 'brush', 'chalk', 'highlighter', 'neon', 'eraser'].includes(t) ? '' : 'none';
   hidePaintCursor();
 }
+
+const paintPreviewColor = document.getElementById('p-color');
+const paintPreviewWidth = document.getElementById('p-width');
+const updatePaintStylePreview = () => {
+  const targetCtx = drawing && activeStrokeCtx ? activeStrokeCtx : ctx;
+  applyStyles(targetCtx);
+  if (drawing && activeStrokeUsesPreview && targetCtx) {
+    targetCtx.globalAlpha = 1;
+    targetCtx.shadowBlur = 0;
+    targetCtx.shadowColor = 'transparent';
+  }
+  updatePaintPreview();
+  if (isShapeDrawing && pendingShapePoint) renderShapePreview(pendingShapePoint);
+};
+if (paintPreviewColor) paintPreviewColor.addEventListener('input', updatePaintStylePreview, { passive: true });
+if (paintPreviewWidth) paintPreviewWidth.addEventListener('input', updatePaintStylePreview, { passive: true });
+updatePaintPreview();
 
 function toggleFill() {
   isFilled = !isFilled;
@@ -919,7 +1208,7 @@ function togglePaintMenu() {
     drawing = false;
     isSelecting = false;
     isShapeDrawing = false;
-    shapeSnapshot = null;
+    if (previewCtx && previewCanvas) previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
     activePointerId = null;
     document.body.classList.remove('dragging-ui', 'capture-active');
     closeCaptureWorkspace();
@@ -946,7 +1235,7 @@ function toggleTouchPageMode() {
   drawing = false;
   isSelecting = false;
   isShapeDrawing = false;
-  shapeSnapshot = null;
+  if (previewCtx && previewCanvas) previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
   activePointerId = null;
   document.documentElement.classList.toggle('touch-page-mode', enabled);
   document.body.classList.toggle('touch-page-mode', enabled);
@@ -1246,6 +1535,7 @@ function buildBoardImage() {
   const outputCtx = output.getContext('2d');
   drawBoardBackground(outputCtx, output.width, output.height);
   outputCtx.drawImage(canvas, 0, 0);
+  if (textCanvas) outputCtx.drawImage(textCanvas, 0, 0);
   return output;
 }
 
@@ -1303,6 +1593,9 @@ function savePenFile() {
     boardMode,
     boardCustomColor,
     image: canvas.toDataURL('image/png'),
+    width: canvas.width,
+    height: canvas.height,
+    texts: copyTextObjects(),
     settings: {
       tool,
       color: (document.getElementById('p-color') || {}).value || '#ff4757',
@@ -1328,6 +1621,23 @@ function loadPenFile(event) {
         saveState();
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const scaleX = canvas.width / Math.max(1, Number(payload.width) || image.naturalWidth);
+        const scaleY = canvas.height / Math.max(1, Number(payload.height) || image.naturalHeight);
+        textObjects = Array.isArray(payload.texts) ? payload.texts.filter((item) =>
+          item && typeof item.text === 'string' && item.text.length <= 4000 &&
+          Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y)) &&
+          Number.isFinite(Number(item.fontPx)) && typeof item.color === 'string'
+        ).slice(0, 100).map((item) => ({
+          id: String(item.id || ''),
+          text: item.text,
+          x: Number(item.x) * scaleX,
+          y: Number(item.y) * scaleY,
+          fontPx: Math.max(10, Math.min(128, Number(item.fontPx) * scaleX)),
+          color: /^#[0-9a-f]{6}$/i.test(item.color) ? item.color : '#ff4757'
+        })) : [];
+        textObjectsLoaded = true;
+        renderTextObjects();
+        persistTextObjects();
         try { setPersistentState(canvas.toDataURL('image/png')); } catch (error) {}
         if (payload.boardMode) setBoardMode(payload.boardMode, payload.boardCustomColor);
         const settings = payload.settings || {};
@@ -1696,6 +2006,9 @@ function updatePageRestoreButton() {
   if (button) button.hidden = !pageViewSnapshot;
 }
 
+const CSS_PIXELS_PER_CM = 96 / 2.54;
+const RULER_FRAME_WIDTH = 26;
+
 function toggleMathTool(toolId) {
   const element = document.getElementById(toolId);
   if (!element) return;
@@ -1708,6 +2021,8 @@ function toggleMathTool(toolId) {
       element.dataset.scale = '1';
       element.dataset.initialized = 'true';
     }
+    if (toolId === 'ruler') applyRulerScale(element, Number(element.dataset.scale) || 1);
+    else setupProtractorScale();
     updateToolTransform(element);
     fitMathTool(element);
   } else {
@@ -1723,15 +2038,21 @@ function toolRotate(e, toolId) {
   rotation = (rotation + 15) % 360;
   element.dataset.rotation = rotation;
   updateToolTransform(element);
+  fitMathTool(element);
 }
 
 function toolScale(e, toolId, delta = 0.2) {
   if (e && e.stopPropagation) e.stopPropagation();
   const element = document.getElementById(toolId);
   if (!element) return;
-  let scale = parseFloat(element.dataset.scale || '1');
-  scale = Math.max(0.6, Math.min(2.4, scale + delta));
-  element.dataset.scale = scale;
+  let scale = Math.max(0.6, Math.min(2.4, (Number(element.dataset.scale) || 1) + delta));
+  if (toolId === 'ruler') {
+    const maxRangeCm = Math.max(6, Math.floor((window.innerWidth - 42 - RULER_FRAME_WIDTH) / CSS_PIXELS_PER_CM));
+    scale = Math.min(scale, maxRangeCm / 10);
+    applyRulerScale(element, scale);
+  } else {
+    element.dataset.scale = String(scale);
+  }
   updateToolTransform(element);
   fitMathTool(element);
 }
@@ -1741,22 +2062,53 @@ function resetMathTool(e, toolId) {
   const element = document.getElementById(toolId);
   if (!element) return;
   element.dataset.rotation = '0';
-  element.dataset.scale = '1';
+  if (toolId === 'ruler') applyRulerScale(element, 1);
+  else element.dataset.scale = '1';
   element.style.marginLeft = '0';
+  updateToolTransform(element);
   element.style.left = Math.max(8, (window.innerWidth - element.offsetWidth) / 2) + 'px';
   element.style.top = toolId === 'ruler' ? '170px' : '250px';
-  updateToolTransform(element);
+  if (toolId === 'protractor') setupProtractorScale();
   fitMathTool(element);
 }
 
 function updateToolTransform(element) {
   const rotation = element.dataset.rotation || '0';
-  const scale = element.dataset.scale || '1';
-  element.style.transform = `rotate(${rotation}deg) scale(${scale})`;
+  const scale = element.id === 'ruler' ? '' : ` scale(${element.dataset.scale || '1'})`;
+  element.style.transform = `rotate(${rotation}deg)${scale}`;
 }
 
 function fitMathTool(element) {
   if (!element || getComputedStyle(element).display === 'none') return;
+  const availableWidth = Math.max(1, window.innerWidth - 16);
+  const availableHeight = Math.max(1, window.innerHeight - 56);
+  const radians = (Number(element.dataset.rotation) || 0) * Math.PI / 180;
+  const cos = Math.abs(Math.cos(radians));
+  const sin = Math.abs(Math.sin(radians));
+  if (element.id === 'ruler') {
+    const height = element.offsetHeight || 72;
+    const maxLength = Math.min(
+      cos > 0.001 ? (availableWidth - height * sin) / cos : Infinity,
+      sin > 0.001 ? (availableHeight - height * cos) / sin : Infinity
+    );
+    const maxRangeCm = Math.floor((maxLength - RULER_FRAME_WIDTH) / CSS_PIXELS_PER_CM);
+    const currentRangeCm = Math.round((Number(element.dataset.scale) || 1) * 10);
+    if (maxRangeCm >= 6 && currentRangeCm > maxRangeCm) {
+      applyRulerScale(element, maxRangeCm / 10);
+      updateToolTransform(element);
+    }
+  } else if (element.id === 'protractor') {
+    const width = element.offsetWidth;
+    const height = element.offsetHeight;
+    const unscaledWidth = width * cos + height * sin;
+    const unscaledHeight = width * sin + height * cos;
+    const maxScale = Math.min(availableWidth / unscaledWidth, availableHeight / unscaledHeight);
+    const currentScale = Number(element.dataset.scale) || 1;
+    if (currentScale > maxScale) {
+      element.dataset.scale = String(Math.max(0.6, maxScale));
+      updateToolTransform(element);
+    }
+  }
   const rect = element.getBoundingClientRect();
   const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - rect.width - 8));
   const top = Math.min(Math.max(48, rect.top), Math.max(48, window.innerHeight - rect.height - 8));
@@ -1769,27 +2121,78 @@ function fitMathTool(element) {
 function setupProtractorScale() {
   const body = document.querySelector('#protractor .protractor-body');
   if (!body) return;
+  const svg = body.querySelector('.protractor-scale');
+  if (svg && !svg.hasChildNodes()) {
+    const namespace = 'http://www.w3.org/2000/svg';
+    const arc = document.createElementNS(namespace, 'path');
+    arc.setAttribute('d', 'M 2 170 A 168 168 0 0 1 338 170');
+    arc.setAttribute('class', 'protractor-arc');
+    svg.appendChild(arc);
+    for (let degree = 0; degree <= 180; degree += 1) {
+      const radians = Math.PI - degree * Math.PI / 180;
+      const radius = 168;
+      const tickLength = degree % 10 === 0 ? 14 : degree % 5 === 0 ? 10 : 5;
+      const tick = document.createElementNS(namespace, 'line');
+      tick.setAttribute('x1', String(170 + Math.cos(radians) * (radius - tickLength)));
+      tick.setAttribute('y1', String(170 - Math.sin(radians) * (radius - tickLength)));
+      tick.setAttribute('x2', String(170 + Math.cos(radians) * radius));
+      tick.setAttribute('y2', String(170 - Math.sin(radians) * radius));
+      tick.setAttribute('class', degree % 10 === 0 ? 'major' : degree % 5 === 0 ? 'half' : 'minor');
+      svg.appendChild(tick);
+    }
+    const baseline = document.createElementNS(namespace, 'line');
+    baseline.setAttribute('x1', '2');
+    baseline.setAttribute('y1', '170');
+    baseline.setAttribute('x2', '338');
+    baseline.setAttribute('y2', '170');
+    baseline.setAttribute('class', 'protractor-baseline');
+    svg.appendChild(baseline);
+  }
+  const width = body.clientWidth || 340;
+  const labelRadius = width / 2 - 26;
   const labels = body.querySelectorAll('span');
   labels.forEach((label, index) => {
     const angle = index * 10;
     const radians = (angle * Math.PI) / 180;
     label.textContent = String(angle);
-    label.style.left = `${50 - 47 * Math.cos(radians)}%`;
-    label.style.bottom = `${10 + Math.sin(radians) * 82}px`;
+    label.style.left = `${50 - (labelRadius / width * 100) * Math.cos(radians)}%`;
+    label.style.bottom = `${4 + Math.sin(radians) * labelRadius}px`;
   });
 }
 
-function setupRulerScale() {
+function setupRulerScale(rangeCm = 10) {
   const ticks = document.querySelector('#ruler .ruler-ticks');
-  if (!ticks) return;
-  const fragment = document.createDocumentFragment();
-  for (let millimeter = 0; millimeter <= 100; millimeter += 1) {
+  const labels = document.querySelector('#ruler .ruler-labels');
+  if (!ticks || !labels) return;
+  const totalMillimeters = rangeCm * 10;
+  const tickFragment = document.createDocumentFragment();
+  for (let millimeter = 0; millimeter <= totalMillimeters; millimeter += 1) {
     const tick = document.createElement('i');
-    tick.style.left = `${millimeter}%`;
-    tick.className = millimeter % 10 === 0 ? 'major' : (millimeter % 5 === 0 ? 'half' : 'minor');
-    fragment.appendChild(tick);
+    tick.style.left = `${millimeter / totalMillimeters * 100}%`;
+    tick.className = millimeter % 10 === 0 ? 'major' : millimeter % 5 === 0 ? 'half' : 'minor';
+    tickFragment.appendChild(tick);
   }
-  ticks.replaceChildren(fragment);
+  ticks.replaceChildren(tickFragment);
+  const labelFragment = document.createDocumentFragment();
+  for (let centimeter = 0; centimeter <= rangeCm; centimeter += 1) {
+    const label = document.createElement('span');
+    label.textContent = String(centimeter);
+    label.style.left = `${centimeter / rangeCm * 100}%`;
+    label.style.transform = centimeter === 0 ? 'none' : centimeter === rangeCm ? 'translateX(-100%)' : 'translateX(-50%)';
+    labelFragment.appendChild(label);
+  }
+  labels.replaceChildren(labelFragment);
+}
+
+function applyRulerScale(element, scale) {
+  const rangeCm = Math.max(6, Math.min(24, Math.round(scale * 10)));
+  const width = `${RULER_FRAME_WIDTH + rangeCm * CSS_PIXELS_PER_CM}px`;
+  const rangeChanged = Number(element.dataset.rangeCm) !== rangeCm;
+  element.dataset.scale = String(rangeCm / 10);
+  element.dataset.rangeCm = String(rangeCm);
+  if (element.style.width !== width) element.style.width = width;
+  element.setAttribute('aria-label', `Cetvel 0-${rangeCm} santimetre`);
+  if (rangeChanged) setupRulerScale(rangeCm);
 }
 
 function bindMathToolDragging() {
@@ -1877,9 +2280,25 @@ if (canvas) {
   canvas.addEventListener('pointercancel', finishPointerDrawing);
   canvas.addEventListener('lostpointercapture', () => {
     drawing = false;
+    lastDrawPoint = null;
+    if (activeStrokeUsesPreview && activeStrokeBounds && previewCtx) {
+      previewCtx.clearRect(
+        activeStrokeBounds.left,
+        activeStrokeBounds.top,
+        activeStrokeBounds.right - activeStrokeBounds.left,
+        activeStrokeBounds.bottom - activeStrokeBounds.top
+      );
+    }
+    activeStrokeCtx = null;
+    activeStrokeTool = '';
+    activeStrokeUsesPreview = false;
+    activeStrokeBounds = null;
+    if (previewCtx && previewCanvas) {
+      previewCanvas.style.opacity = '';
+    }
     isSelecting = false;
     isShapeDrawing = false;
-    shapeSnapshot = null;
+    if (previewCtx && previewCanvas) previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
     pendingShapePoint = null;
     if (shapeFrameId) cancelAnimationFrame(shapeFrameId);
     shapeFrameId = 0;
@@ -1890,13 +2309,21 @@ if (canvas) {
   canvas.addEventListener('pointerenter', updatePaintCursor, { passive: true });
   canvas.addEventListener('pointerleave', hidePaintCursor, { passive: true });
   canvas.addEventListener('pointerup', hidePaintCursor, { passive: true });
+  canvas.addEventListener('contextmenu', (event) => {
+    if (!paintOpen) return;
+    const text = findTextObject(getCanvasPoint(event.clientX, event.clientY));
+    if (!text) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openTextInput(text.x, text.y, text);
+  });
 }
 
 const paintMenuEl = document.getElementById('paint-menu');
 if (paintMenuEl) paintMenuEl.addEventListener('click', (event) => event.stopPropagation());
 
 const opacityControl = document.getElementById('p-opacity');
-if (opacityControl) opacityControl.addEventListener('input', applyStyles);
+if (opacityControl) opacityControl.addEventListener('input', updatePaintStylePreview);
 
 const paintCategoryTablist = document.querySelector('#paint-menu [role="tablist"]');
 if (paintCategoryTablist) {
@@ -1924,7 +2351,7 @@ document.querySelectorAll('.favorite-color').forEach((button) => {
     if (!colorInput || !color) return;
     colorInput.value = color;
     document.querySelectorAll('.favorite-color').forEach((item) => item.classList.toggle('active', item === button));
-    applyStyles();
+    updatePaintStylePreview();
   });
 });
 
@@ -1974,6 +2401,7 @@ if (captureCanvas) {
     capturePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (capturePointers.size > 1) {
       captureDrawing = false;
+      captureLastPoint = null;
       captureShapeDrawing = false;
       captureShapeSnapshot = null;
       const points = [...capturePointers.values()];
@@ -1990,6 +2418,7 @@ if (captureCanvas) {
       return;
     }
     captureDrawing = true;
+    captureLastPoint = point;
     applyCaptureStyles();
     captureCtx.globalCompositeOperation = tool === 'eraser' ? 'destination-out' : 'source-over';
     captureCtx.beginPath();
@@ -2012,8 +2441,12 @@ if (captureCanvas) {
       captureDrawShape(captureShapeStartX, captureShapeStartY, point.x, point.y);
       return;
     }
+    if (!captureLastPoint) captureLastPoint = point;
+    captureCtx.beginPath();
+    captureCtx.moveTo(captureLastPoint.x, captureLastPoint.y);
     captureCtx.lineTo(point.x, point.y);
     captureCtx.stroke();
+    captureLastPoint = point;
   });
 
   const finishCaptureDrawing = (event) => {
@@ -2024,6 +2457,7 @@ if (captureCanvas) {
       try { captureCtx.closePath(); } catch (error) {}
     }
     captureDrawing = false;
+    captureLastPoint = null;
     captureShapeDrawing = false;
     captureShapeSnapshot = null;
     try { captureCanvas.releasePointerCapture(event.pointerId); } catch (error) {}

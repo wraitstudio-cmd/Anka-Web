@@ -11,8 +11,11 @@ function createHelpPanel() {
         transform: translate(-50%, -50%) scale(.96);
         width: 720px;
         height: min(720px, calc(100vh - 40px));
+        min-width: min(520px, 94vw);
+        min-height: min(460px, 94vh);
         max-width: 94vw;
         max-height: 94vh;
+        resize: both;
         background: var(--bg-secondary, #18181b);
         color: var(--text-color, #f4f4f5);
         border-radius: 16px;
@@ -198,11 +201,14 @@ function createHelpPanel() {
         align-items: center;
         gap: 8px;
     }
-    .help-section h3 .help-emoji {
-        color: var(--accent, #ff4757);
-        font-size: 16px;
+    .help-emoji {
+        display: inline-block;
+        color: #fff;
+        filter: grayscale(1) brightness(0) invert(1);
         line-height: 1;
     }
+    .help-section h3 .help-emoji { font-size: 16px; }
+    .help-brand-icon .help-emoji { font-size: inherit; }
     .help-section p {
         font-size: 12.5px;
         line-height: 1.55;
@@ -294,7 +300,7 @@ function createHelpPanel() {
     <div id="help-panel" role="dialog" aria-modal="true" aria-label="Yardım">
         <div class="help-header">
             <div class="help-header-top">
-                <div class="help-brand-icon">💡</div>
+                <div class="help-brand-icon"><span class="help-emoji">💡</span></div>
                 <h2 class="help-title">Gelişmiş Kullanım ve Sistem Kılavuzu<small>Anka Web yardım ve güvenlik sistemi</small></h2>
                 <button class="help-close" data-help-action="close" aria-label="Yardımı kapat">✕</button>
             </div>
@@ -315,9 +321,11 @@ function createHelpPanel() {
         <div class="help-body" id="help-sections-container">
             <div class="help-section" data-category="arac" data-keywords="kalem çizim cetvel sayfa modu çizim araçları">
                 <h3><span class="help-emoji">✏️</span> Kalem Menüsü ve Çizim Araçları</h3>
-                <p>Sayfa üzerinde serbest çizim yapmak, cetvel ve iletki kullanmak veya özel sayfa modlarını değiştirmek için üst araç çubuğundaki kalem düğmesini kullanın.</p>
+                <p>Sayfa üzerinde serbest çizim yapmak, cetvel ve iletki kullanmak veya özel sayfa modlarını değiştirmek için üst araç çubuğundaki kalem düğmesini kullanın. Metin aracının eklediği yazıyı düzenlemek veya silmek için yazının üzerine sağ tıklayın; metni boşaltıp güncellemek yazıyı siler.</p>
                 <ul>
                     <li>Kalem, fosforlu, neon, silgi, kaligrafi ve sprey araçları mevcuttur.</li>
+                    <li>Opaklık ayarı serbest çizimlerde uygulanır; fosforlu kalemin tek sürüklemedeki üst üste gelen kısımları da aynı yarı saydamlıkta kalır.</li>
+                    <li>Cetvel 1 mm, açıölçer 1° aralıklarla işaretlidir. Cetvel büyütme/küçültme, cm aralıklarını bozmak yerine görünen aralığı değiştirir; fiziksel ölçü ekranın DPI kalibrasyonuna bağlı olabilir.</li>
                     <li>Şekil araçları: çizgi, dikdörtgen, yuvarlak dikdörtgen, daire, üçgen, elmas, yıldız, ok.</li>
                 </ul>
             </div>
@@ -371,7 +379,6 @@ function createHelpPanel() {
                     <div class="shortcut-item"><span>Yeni Sekme</span><span class="shortcut-key">Ctrl + T</span></div>
                     <div class="shortcut-item"><span>Tarihli Tam Geçmiş</span><span class="shortcut-key">Ctrl + H</span></div>
                     <div class="shortcut-item"><span>Kapananı Geri Aç</span><span class="shortcut-key">Ctrl + Shift + T</span></div>
-                    <div class="shortcut-item"><span>Yan Panel Geçmişi</span><span class="shortcut-key">Ctrl + Shift + H</span></div>
                     <div class="shortcut-item"><span>Gizli Sekme</span><span class="shortcut-key">Ctrl + Shift + N</span></div>
                     <div class="shortcut-item"><span>Sekmeyi Kapat</span><span class="shortcut-key">Ctrl + W</span></div>
                     <div class="shortcut-item"><span>Adres Çubuğu Odak</span><span class="shortcut-key">Ctrl + L</span></div>
@@ -383,6 +390,18 @@ function createHelpPanel() {
                     <div class="shortcut-item"><span>Sesi Kapat / Aç</span><span class="shortcut-key">Ctrl + Shift + M</span></div>
                     <div class="shortcut-item"><span>Geliştirici Araçları</span><span class="shortcut-key">F12</span></div>
                     <div class="shortcut-item"><span>Tam Ekran</span><span class="shortcut-key">F11</span></div>
+                </div>
+            </div>
+
+            <div class="help-section" data-category="kisayol" data-keywords="arama kısayolları bang !yt !g !ddg !bing wikipedia github stackoverflow youtube harita görsel npm mdn">
+                <h3><span class="help-emoji">⚡</span> Yeni Sekme Arama Kısayolları</h3>
+                <p>Yeni sekmedeki arama alanına kısayolu ve arama sözcüklerini yazın. Örneğin <strong>!yt kedi videoları</strong> YouTube’da arar; yalnızca <strong>!yt</strong> yazmak YouTube ana sayfasını açar.</p>
+                <div class="shortcut-grid">
+                    <div class="shortcut-item"><span>Google / DuckDuckGo / Bing</span><span class="shortcut-key">!g · !ddg · !bing</span></div>
+                    <div class="shortcut-item"><span>YouTube / Wikipedia</span><span class="shortcut-key">!yt · !w · !wiki</span></div>
+                    <div class="shortcut-item"><span>GitHub / Stack Overflow</span><span class="shortcut-key">!gh · !so</span></div>
+                    <div class="shortcut-item"><span>Çeviri / Haritalar / Reddit</span><span class="shortcut-key">!tr · !maps · !r</span></div>
+                    <div class="shortcut-item"><span>Görseller / npm / MDN</span><span class="shortcut-key">!img · !npm · !mdn</span></div>
                 </div>
             </div>
 
@@ -452,6 +471,7 @@ function bindHelpEvents() {
             group: 'modal',
             isOpen: () => panel.dataset.ankaOpen === 'true',
             close: closeHelpPanel,
+            dismissOnOutside: false,
             dismissOnEscape: false
         });
     }

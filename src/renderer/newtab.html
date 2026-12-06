@@ -182,7 +182,6 @@
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     button { font: inherit; color: inherit; }
     html.reduce-effects *, html.reduce-effects *::before, html.reduce-effects *::after { animation: none !important; transition: none !important; backdrop-filter: none !important; box-shadow: none !important; scroll-behavior: auto !important; }
-    html.reduce-effects { background-image: none; }
     .wrap { max-width: 900px; margin: 0 auto; padding: 70px 20px 40px; display: flex; flex-direction: column; align-items: center; position: relative; min-height: 100vh; }
     .top-left { position: absolute; top: 22px; left: 30px; display: flex; flex-direction: column; gap: 2px; user-select: none; }
     .clock-time { font-size: 1.875rem; font-weight: 600; letter-spacing: .5px; font-variant-numeric: tabular-nums; line-height: 1.1; }
@@ -396,7 +395,7 @@
     <div class="suggestions-dropdown" id="suggestions" role="listbox"></div>
   </div>
   <div class="engine-pill"><span data-anka-i18n>Arama motoru:</span> <b id="engineLabel" role="button" tabindex="0" title="Değiştirmek için tıklayın" data-anka-i18n-attrs="title">Google</b></div>
-  <div class="hint" data-anka-i18n>Kısayollar: !yt !w !gh !so !tr !maps !r !img !npm !mdn · Hesap makinesi: 12*(3+4)</div>
+  <div class="hint" data-anka-i18n>Arama kısayolları: !yt kedi veya yalnızca !yt · !g Google · !ddg DuckDuckGo · !w Wikipedia · Hesap makinesi: 12*(3+4)</div>
   <section class="private-welcome" aria-labelledby="privateWelcomeTitle">
     <div class="private-welcome-head">
       <div class="private-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10c0-4 4-7 9-7s9 3 9 7"/><path d="M4 10h16l-2 9a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2z"/><path d="M8 14h.01M16 14h.01"/></svg></div>
@@ -559,16 +558,21 @@ const AI_PROVIDERS = {
 };
 
 const BANGS = {
-  yt: 'https://www.youtube.com/results?search_query=%s',
-  w: 'https://tr.wikipedia.org/w/index.php?search=%s',
-  gh: 'https://github.com/search?q=%s',
-  so: 'https://stackoverflow.com/search?q=%s',
-  tr: 'https://translate.google.com/?sl=auto&tl=tr&text=%s&op=translate',
-  maps: 'https://www.google.com/maps/search/%s',
-  r: 'https://www.reddit.com/search/?q=%s',
-  img: 'https://www.google.com/search?tbm=isch&q=%s',
-  npm: 'https://www.npmjs.com/search?q=%s',
-  mdn: 'https://developer.mozilla.org/search?q=%s'
+  g: { name: 'Google', home: 'https://www.google.com/', search: 'https://www.google.com/search?q=%s' },
+  google: { name: 'Google', home: 'https://www.google.com/', search: 'https://www.google.com/search?q=%s' },
+  yt: { name: 'YouTube', home: 'https://www.youtube.com/', search: 'https://www.youtube.com/results?search_query=%s' },
+  w: { name: 'Wikipedia', home: 'https://tr.wikipedia.org/', search: 'https://tr.wikipedia.org/w/index.php?search=%s' },
+  wiki: { name: 'Wikipedia', home: 'https://tr.wikipedia.org/', search: 'https://tr.wikipedia.org/w/index.php?search=%s' },
+  gh: { name: 'GitHub', home: 'https://github.com/', search: 'https://github.com/search?q=%s' },
+  so: { name: 'Stack Overflow', home: 'https://stackoverflow.com/', search: 'https://stackoverflow.com/search?q=%s' },
+  tr: { name: 'Google Çeviri', home: 'https://translate.google.com/', search: 'https://translate.google.com/?sl=auto&tl=tr&text=%s&op=translate' },
+  maps: { name: 'Google Haritalar', home: 'https://maps.google.com/', search: 'https://www.google.com/maps/search/%s' },
+  r: { name: 'Reddit', home: 'https://www.reddit.com/', search: 'https://www.reddit.com/search/?q=%s' },
+  img: { name: 'Google Görseller', home: 'https://images.google.com/', search: 'https://www.google.com/search?tbm=isch&q=%s' },
+  npm: { name: 'npm', home: 'https://www.npmjs.com/', search: 'https://www.npmjs.com/search?q=%s' },
+  mdn: { name: 'MDN', home: 'https://developer.mozilla.org/', search: 'https://developer.mozilla.org/search?q=%s' },
+  ddg: { name: 'DuckDuckGo', home: 'https://duckduckgo.com/', search: 'https://duckduckgo.com/?q=%s' },
+  bing: { name: 'Bing', home: 'https://www.bing.com/', search: 'https://www.bing.com/search?q=%s' }
 };
 
 const SCHOOL_LOCKED = new Set(['dev-tools-shortcut', 'ai-mode-active', 'search-suggestions', 'notifications', 'ad-block', 'track-protect', 'https-only', 'max-tabs']);
@@ -742,7 +746,7 @@ function tickClock() {
 function updateThemeUI(resolved, mode) {
   const logo = $('home-logo');
   if (logo) {
-    const file = resolved === 'light' ? 'white-logo.png' : 'dark-logo.png';
+    const file = resolved === 'light' ? 'main-logo.png' : 'dark-logo.png';
     logo.src = new URL('../icons/' + file, location.href).href;
   }
   const btn = $('themeToggleBtn');
@@ -1639,9 +1643,13 @@ function resolveInput(raw) {
   const value = raw.trim();
   if (!value) return { url: '', search: false };
 
-  const bang = /^!(\w+)\s+(.+)$/.exec(value);
-  if (bang && BANGS[bang[1].toLowerCase()]) {
-    return { url: BANGS[bang[1].toLowerCase()].replace('%s', encodeURIComponent(bang[2])), search: true, term: bang[2] };
+  const bang = /^!([a-z0-9_-]+)(?:\s+(.+))?$/i.exec(value);
+  const shortcut = bang && BANGS[bang[1].toLowerCase()];
+  if (shortcut) {
+    const term = (bang[2] || '').trim();
+    return term
+      ? { url: shortcut.search.replace('%s', encodeURIComponent(term)), search: true, term }
+      : { url: shortcut.home, search: false };
   }
   if (/^https?:\/\/\S+$/i.test(value)) return { url: value, search: false };
   if (/^(localhost|(\d{1,3}\.){3}\d{1,3})(:\d+)?(\/\S*)?$/i.test(value)) return { url: 'http://' + value, search: false };

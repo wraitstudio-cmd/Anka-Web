@@ -173,6 +173,7 @@ function findLogo(cfg) {
     const list = [];
     if (cfg.linuxConfig.icon) list.push(path.resolve(rootDir, String(cfg.linuxConfig.icon)));
     for (const parts of [
+        ['src', 'icons', 'main-logo.png'], ['icons', 'main-logo.png'],
         ['icons', 'dark-logo.png'], ['icons', 'icon.png'], ['icons', 'logo.png'],
         ['src', 'icons', 'dark-logo.png'], ['src', 'icons', 'icon.png'],
         ['build', 'icon.png'], ['build', 'icons', '512x512.png'], ['build', 'icons', '256x256.png'],
@@ -549,6 +550,10 @@ function windowsFileMode(name, binaryName) {
 function shouldSkip(relPath) {
     const parts = relPath.split('/');
     const name = parts[parts.length - 1];
+    if (parts.includes('inspector') && parts.includes('resources')) return true;
+    if (name === 'LICENSE.electron.txt' || name === 'LICENSES.chromium.html') return true;
+    if (name === 'chrome_100_percent.pak' && process.env.KEEP_PAK !== '1') return true;
+    if (name === 'resources.pak' && process.env.KEEP_PAK !== '1') return true;
     if (parts.length === 2 && parts[0] === 'locales') return !KEEP_LOCALES.has(name);
     if (/\.(map|pdb|dSYM)$/.test(name)) return true;
     if (name === 'LICENSES.chromium.html' || name === 'default_app.asar' || name === '.DS_Store' || name === 'Thumbs.db') return true;
