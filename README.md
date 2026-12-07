@@ -41,7 +41,7 @@ irm https://raw.githubusercontent.com/wraitstudio-cmd/Anka-Web/refs/heads/main/i
 ### 🐧 3. Linux – Terminal (Tek Komut)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/wraitstudio-cmd/Anka-Web/refs/heads/main/install.ps1 | pwsh
+curl -fsSL https://raw.githubusercontent.com/wraitstudio-cmd/Anka-Web/refs/heads/main/install.sh | pwsh
 ```
 
 > `pwsh` yoksa: `sudo apt install powershell` veya dağıtımınıza uygun paket.
