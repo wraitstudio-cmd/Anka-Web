@@ -109,6 +109,6 @@ Anka Web, `latest.yml` dosyasını tek kaynak olarak kullanır. Yeni sürüm yay
 |--------|---------------|
 | **Web Sitesi** | [ankaweb.surge.sh](https://ankaweb.surge.sh) |
 | **Windows PowerShell** | `irm https://raw.githubusercontent.com/wraitstudio-cmd/Anka-Web/refs/heads/main/install.ps1 \| iex` |
-| **Linux Terminal** | `curl -fsSL .../install.ps1 \| pwsh` |
+| **Linux Terminal** | `curl -fsSL https://raw.githubusercontent.com/wraitstudio-cmd/Anka-Web/refs/heads/main/install.sh \| pwsh` |
 
 Hangi yolu seçerseniz seçin, Anka Web'in **en son sürümü** otomatik olarak indirilir ve kurulur.
