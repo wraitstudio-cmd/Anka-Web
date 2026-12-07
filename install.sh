@@ -58,7 +58,7 @@ for candidate in deb rpm appimage targz; do
 done
 
 if [ -z "$PKG_URL" ]; then
-    echo "Hata: Bu sistem için uygun paket bulunamadı." >&2
+    echo "Hata: Bu sistem icin uygun paket bulunamadi." >&2
     exit 1
 fi
 
@@ -71,58 +71,68 @@ TMPFILE="/tmp/${FILENAME}.$$"
 
 trap 'rm -f "$TMPFILE"' EXIT
 
+SUDO=""
+if [ "$EUID" -ne 0 ]; then
+    if command -v sudo >/dev/null 2>&1; then
+        SUDO="sudo"
+    else
+        echo "Hata: root yetkisi yok veya sudo komutu bulunamadi." >&2
+        exit 1
+    fi
+fi
+
 echo "========================================="
-echo "       Anka Web Kurulum Sihirbazı        "
+echo "       Anka Web Kurulum Sihirbazi        "
 echo "========================================="
 echo ""
-echo "[+] Sürüm: ${VERSION:-bilinmiyor}"
-echo "[+] Paket türü: $PKG_TYPE"
+echo "[+] Surum: ${VERSION:-bilinmiyor}"
+echo "[+] Paket turu: $PKG_TYPE"
 echo ""
-echo "İndiriliyor: $FILENAME"
+echo "Indiriliyor: $FILENAME"
 curl -fL --progress-bar -A "$USER_AGENT" -o "$TMPFILE" "$PKG_URL"
 echo ""
-echo "[+] İndirme tamamlandı."
+echo "[+] Indirme tamamlandi."
 echo ""
 echo "Kuruluyor..."
 
 case "$PKG_TYPE" in
     deb)
-        if ! sudo dpkg -i "$TMPFILE"; then
-            echo "[i] Bağımlılıklar düzeltiliyor..."
+        if ! $SUDO dpkg -i "$TMPFILE"; then
+            echo "[i] Bagimliliklar duzeltiliyor..."
             if command -v apt-get >/dev/null 2>&1; then
-                sudo apt-get install -f -y
+                $SUDO apt-get install -f -y
             elif command -v apt >/dev/null 2>&1; then
-                sudo apt install -f -y
+                $SUDO apt install -f -y
             else
-                echo "Hata: Bağımlılıklar düzeltilemedi." >&2
+                echo "Hata: Bagimliliklar duzeltilemedi." >&2
                 exit 1
             fi
         fi
         ;;
     rpm)
         if command -v dnf >/dev/null 2>&1; then
-            sudo dnf install -y "$TMPFILE" || sudo rpm -i --replacepkgs "$TMPFILE"
+            $SUDO dnf install -y "$TMPFILE" || $SUDO rpm -i --replacepkgs "$TMPFILE"
         elif command -v zypper >/dev/null 2>&1; then
-            sudo zypper --non-interactive install --allow-unsigned-rpm "$TMPFILE" || sudo rpm -i --replacepkgs "$TMPFILE"
+            $SUDO zypper --non-interactive install --allow-unsigned-rpm "$TMPFILE" || $SUDO rpm -i --replacepkgs "$TMPFILE"
         elif command -v yum >/dev/null 2>&1; then
-            sudo yum install -y "$TMPFILE" || sudo rpm -i --replacepkgs "$TMPFILE"
+            $SUDO yum install -y "$TMPFILE" || $SUDO rpm -i --replacepkgs "$TMPFILE"
         else
-            sudo rpm -i --replacepkgs "$TMPFILE"
+            $SUDO rpm -i --replacepkgs "$TMPFILE"
         fi
         ;;
     appimage)
         mkdir -p "$HOME/.local/bin"
         install -m 755 "$TMPFILE" "$HOME/.local/bin/anka-web"
         echo "[+] Kuruldu: $HOME/.local/bin/anka-web"
-        echo "[i] $HOME/.local/bin klasörünün PATH'te olduğundan emin olun."
+        echo "[i] $HOME/.local/bin klasorunun PATH'te oldugundan emin olun."
         ;;
     targz)
         DEST="$HOME/.local/share/anka-web"
         mkdir -p "$DEST"
         tar -xzf "$TMPFILE" -C "$DEST"
-        echo "[+] Arşiv açıldı: $DEST"
+        echo "[+] Arsiv acildi: $DEST"
         ;;
 esac
 
 echo ""
-echo "[+] İşlem tamamlandı."
+echo "[+] Islem tamamlandi."
