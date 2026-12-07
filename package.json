@@ -90,8 +90,8 @@
     "nsis": {
       "include": "build/installer.nsh",
       "license": "LICENSE",
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
+      "oneClick": true,
+      "allowToChangeInstallationDirectory": false,
       "allowElevation": false,
       "perMachine": false,
       "differentialPackage": false,

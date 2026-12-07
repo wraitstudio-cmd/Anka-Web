@@ -2,181 +2,222 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 try {
-    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-    $OutputEncoding = [System.Text.Encoding]::UTF8
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    $OutputEncoding = [Text.Encoding]::UTF8
 } catch { }
 
 try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $tp = [Net.SecurityProtocolType]::Tls12
+    [Net.ServicePointManager]::SecurityProtocol = $tp
 } catch { }
 
-$SürümDosyasıAdresi = 'https://raw.githubusercontent.com/wraitstudio-cmd/Anka-Web/refs/heads/main/latest.yml'
-$KullanıcıAracısı = 'AnkaWeb-Kurulum/2.0'
+$base = 'https://raw.githubusercontent.com/'
+$surumUrl = $base + 'wraitstudio-cmd/Anka-Web/' +
+    'refs/heads/main/latest.yml'
+$ua = 'AnkaWeb-Kurulum/2.0'
 
-function BaşlıkGöster {
-    param([string]$Metin)
+function Baslik { param([string]$m)
     Write-Host ""
-    Write-Host "  $Metin" -ForegroundColor Cyan
+    Write-Host "  $m" -ForegroundColor Cyan
     Write-Host ""
 }
 
-function BaytBiçimlendir {
-    param([double]$Bayt)
-    if ($Bayt -ge 1GB) { return ("{0:N2} GB" -f ($Bayt / 1GB)) }
-    if ($Bayt -ge 1MB) { return ("{0:N2} MB" -f ($Bayt / 1MB)) }
-    if ($Bayt -ge 1KB) { return ("{0:N1} KB" -f ($Bayt / 1KB)) }
-    return ("{0:N0} B" -f $Bayt)
+function BaytYaz { param([double]$b)
+    if ($b -ge 1GB) { return "{0:N2} GB" -f ($b / 1GB) }
+    if ($b -ge 1MB) { return "{0:N2} MB" -f ($b / 1MB) }
+    if ($b -ge 1KB) { return "{0:N1} KB" -f ($b / 1KB) }
+    return "{0:N0} B" -f $b
 }
 
-function SüreBiçimlendir {
-    param([double]$Saniye)
-    if ($Saniye -lt 60) { return ("{0:N0} sn" -f [Math]::Max(0, $Saniye)) }
-    if ($Saniye -lt 3600) { return ("{0:N0} dk {1:N0} sn" -f [Math]::Floor($Saniye / 60), [Math]::Round($Saniye % 60)) }
-    return ("{0:N0} sa {1:N0} dk" -f [Math]::Floor($Saniye / 3600), [Math]::Floor(($Saniye % 3600) / 60))
+function SureYaz { param([double]$s)
+    if ($s -lt 60) { return "{0:N0} sn" -f [Math]::Max(0, $s) }
+    if ($s -lt 3600) {
+        $d = [Math]::Floor($s / 60)
+        $k = [Math]::Round($s % 60)
+        return "{0:N0} dk {1:N0} sn" -f $d, $k
+    }
+    $sa = [Math]::Floor($s / 3600)
+    $dk = [Math]::Floor(($s % 3600) / 60)
+    return "{0:N0} sa {1:N0} dk" -f $sa, $dk
 }
 
-function SürümBilgisiAl {
-    $yanıt = Invoke-WebRequest -Uri $SürümDosyasıAdresi -UseBasicParsing -TimeoutSec 20 -Headers @{ 'User-Agent' = $KullanıcıAracısı }
-    $içerik = [string]$yanıt.Content
-    $sürüm = $null
+function SurumAl {
+    $r = Invoke-WebRequest -Uri $surumUrl -UseBasicParsing `
+        -TimeoutSec 20 -Headers @{ 'User-Agent' = $ua }
+    $c = [string]$r.Content
+    $surum = $null
     $adresler = @{}
-    foreach ($satır in ($içerik -split "`r?`n")) {
-        $t = $satır.Trim()
+    foreach ($satir in ($c -split "`r?`n")) {
+        $t = $satir.Trim()
         if ($t -match '^version\s*:\s*(.+)$') {
-            $sürüm = $Matches[1].Trim().Trim('"').Trim("'")
+            $surum = $Matches[1].Trim().Trim('"').Trim("'")
         } elseif ($t -match '^url_([a-zA-Z0-9_]+)\s*:\s*(.+)$') {
-            $anahtar = $Matches[1].Trim().ToLower()
-            $değer = $Matches[2].Trim().Trim('"').Trim("'")
-            $adresler[$anahtar] = $değer
+            $k = $Matches[1].Trim().ToLower()
+            $v = $Matches[2].Trim().Trim('"').Trim("'")
+            $adresler[$k] = $v
         }
     }
-    if (-not $sürüm -or $adresler.Count -eq 0) {
-        throw "latest.yml beklenen biçimde değil."
+    if (-not $surum -or $adresler.Count -eq 0) {
+        throw "latest.yml beklenen bicimde degil."
     }
-    return [pscustomobject]@{ Sürüm = $sürüm; Adresler = $adresler }
+    return [pscustomobject]@{
+        Surum    = $surum
+        Adresler = $adresler
+    }
 }
 
-function KurulumDosyasıSeç {
-    param($SürümBilgisi)
-    $u = $SürümBilgisi.Adresler
-    if ($u.ContainsKey('exe') -and $u['exe']) { return [pscustomobject]@{ Adres = $u['exe']; Tür = 'exe' } }
-    if ($u.ContainsKey('msi') -and $u['msi']) { return [pscustomobject]@{ Adres = $u['msi']; Tür = 'msi' } }
-    throw "Windows için uygun kurulum dosyası bulunamadı."
+function KurulumSec { param($bilgi)
+    $u = $bilgi.Adresler
+    if ($u.ContainsKey('exe') -and $u['exe']) {
+        return [pscustomobject]@{
+            Adres = $u['exe']; Tur = 'exe'
+        }
+    }
+    if ($u.ContainsKey('msi') -and $u['msi']) {
+        return [pscustomobject]@{
+            Adres = $u['msi']; Tur = 'msi'
+        }
+    }
+    throw "Windows icin uygun kurulum dosyasi yok."
 }
 
-function İlerlemeyleİndir {
-    param([string]$Adres, [string]$Hedef)
-
-    $istek = [System.Net.HttpWebRequest]::Create($Adres)
+function Indir { param([string]$adres, [string]$hedef)
+    $istek = [Net.HttpWebRequest]::Create($adres)
     $istek.Method = 'GET'
-    $istek.UserAgent = $KullanıcıAracısı
+    $istek.UserAgent = $ua
     $istek.AllowAutoRedirect = $true
     $istek.Timeout = 30000
     $istek.ReadWriteTimeout = 60000
     try {
-        $istek.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
+        $gz = [Net.DecompressionMethods]::GZip
+        $df = [Net.DecompressionMethods]::Deflate
+        $istek.AutomaticDecompression = $gz -bor $df
     } catch { }
 
-    $yanıt = $istek.GetResponse()
-    $toplamBoyut = $yanıt.ContentLength
-    $akış = $yanıt.GetResponseStream()
-    $dosya = [System.IO.File]::Create($Hedef)
-    $tampon = [byte[]]::new(4194304)
-
-    $okunanToplam = [long]0
-    $kronometre = [System.Diagnostics.Stopwatch]::StartNew()
-    $sonRapor = [long]0
-    $sonBayt = [long]0
-    $sonTik = [System.Diagnostics.Stopwatch]::StartNew()
-
+    $yanit = $null; $akis = $null; $dosya = $null
     try {
-        while (($okunan = $akış.Read($tampon, 0, $tampon.Length)) -gt 0) {
-            $dosya.Write($tampon, 0, $okunan)
-            $okunanToplam += $okunan
+        $yanit = $istek.GetResponse()
+        $toplam = $yanit.ContentLength
+        $akis = $yanit.GetResponseStream()
+        $dosya = [IO.File]::Create($hedef)
+        $tampon = [byte[]]::new(4194304)
 
-            $şimdikiMs = $kronometre.ElapsedMilliseconds
-            if ($şimdikiMs - $sonRapor -ge 500) {
-                $sonRapor = $şimdikiMs
-                $tikSaniye = $sonTik.Elapsed.TotalSeconds
-                if ($tikSaniye -gt 0.05) {
-                    $anlıkHız = ($okunanToplam - $sonBayt) / $tikSaniye
-                    $sonTik.Restart()
-                    $sonBayt = $okunanToplam
-                    $ortalamaHız = if ($kronometre.Elapsed.TotalSeconds -gt 0) { $okunanToplam / $kronometre.Elapsed.TotalSeconds } else { 0 }
-                    $hızMetni = (BaytBiçimlendir $anlıkHız) + '/sn'
-                    if ($toplamBoyut -gt 0) {
-                        $yüzde = [Math]::Min(100, [int](($okunanToplam / $toplamBoyut) * 100))
-                        $kalan = [Math]::Max(0, $toplamBoyut - $okunanToplam)
-                        $kalanSaniye = if ($ortalamaHız -gt 1) { $kalan / $ortalamaHız } else { 0 }
-                        $durum = '{0} / {1}  |  {2}  |  Kalan: {3}' -f (BaytBiçimlendir $okunanToplam), (BaytBiçimlendir $toplamBoyut), $hızMetni, (SüreBiçimlendir $kalanSaniye)
-                        Write-Progress -Activity 'Anka Web indiriliyor' -Status $durum -PercentComplete $yüzde
-                    } else {
-                        $durum = '{0}  |  {1}' -f (BaytBiçimlendir $okunanToplam), $hızMetni
-                        Write-Progress -Activity 'Anka Web indiriliyor' -Status $durum
-                    }
-                }
+        $okunan = [long]0
+        $kron = [Diagnostics.Stopwatch]::StartNew()
+        $sonRapor = [long]0
+        $sonBayt = [long]0
+        $sonTik = [Diagnostics.Stopwatch]::StartNew()
+
+        while (($n = $akis.Read($tampon, 0, $tampon.Length)) -gt 0) {
+            $dosya.Write($tampon, 0, $n)
+            $okunan += $n
+            $ms = $kron.ElapsedMilliseconds
+            if ($ms - $sonRapor -lt 500) { continue }
+            $sonRapor = $ms
+            $tikSn = $sonTik.Elapsed.TotalSeconds
+            if ($tikSn -le 0.05) { continue }
+            $anlik = ($okunan - $sonBayt) / $tikSn
+            $sonTik.Restart()
+            $sonBayt = $okunan
+            $ort = 0
+            if ($kron.Elapsed.TotalSeconds -gt 0) {
+                $ort = $okunan / $kron.Elapsed.TotalSeconds
+            }
+            $hiz = (BaytYaz $anlik) + '/sn'
+            if ($toplam -gt 0) {
+                $yuzde = [Math]::Min(100,
+                    [int](($okunan / $toplam) * 100))
+                $kalan = [Math]::Max(0, $toplam - $okunan)
+                $kalanSn = 0
+                if ($ort -gt 1) { $kalanSn = $kalan / $ort }
+                $durum = '{0} / {1} | {2} | Kalan: {3}' -f `
+                    (BaytYaz $okunan), (BaytYaz $toplam), `
+                    $hiz, (SureYaz $kalanSn)
+                Write-Progress -Activity 'Anka Web indiriliyor' `
+                    -Status $durum -PercentComplete $yuzde
+            } else {
+                $durum = '{0} | {1}' -f (BaytYaz $okunan), $hiz
+                Write-Progress -Activity 'Anka Web indiriliyor' `
+                    -Status $durum
             }
         }
     } finally {
-        $dosya.Close()
-        $akış.Close()
-        $yanıt.Close()
-        Write-Progress -Activity 'Anka Web indiriliyor' -Completed
+        try { if ($dosya) { $dosya.Close() } } catch { }
+        try { if ($akis) { $akis.Close() } } catch { }
+        try { if ($yanit) { $yanit.Close() } } catch { }
+        try {
+            Write-Progress -Activity 'Anka Web indiriliyor' -Completed
+        } catch { }
     }
 }
 
-function PaketiKur {
-    param([string]$Yol, [string]$Tür)
-    if ($Tür -eq 'exe') {
-        $süreç = Start-Process -FilePath $Yol -ArgumentList '/S' -Wait -PassThru
-        return $süreç.ExitCode
+function Kur { param([string]$yol, [string]$tur)
+    if ($tur -eq 'exe') {
+        $p = Start-Process -FilePath $yol `
+            -ArgumentList '/S' -Wait -PassThru
+        return $p.ExitCode
     }
-    if ($Tür -eq 'msi') {
-        $süreç = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/i `"$Yol`" /quiet /norestart" -Wait -PassThru
-        return $süreç.ExitCode
+    if ($tur -eq 'msi') {
+        $a = "/i `"$yol`" /quiet /norestart"
+        $p = Start-Process -FilePath 'msiexec.exe' `
+            -ArgumentList $a -Wait -PassThru
+        return $p.ExitCode
     }
     return 1
 }
 
-Clear-Host
+try { Clear-Host } catch { }
 Write-Host "=========================================" -ForegroundColor Cyan
-Write-Host "       Anka Web Kurulum Sihirbazı        " -ForegroundColor Green
+Write-Host "       Anka Web Kurulum Sihirbazi        " -ForegroundColor Green
 Write-Host "=========================================" -ForegroundColor Cyan
 
 $hedef = $null
 try {
-    BaşlıkGöster "Sürüm bilgisi alınıyor..."
-    $sürümBilgisi = SürümBilgisiAl
-    Write-Host "[+] Sürüm: $($sürümBilgisi.Sürüm)" -ForegroundColor Green
-    Write-Host "[+] İşletim sistemi: Windows" -ForegroundColor Green
+    Baslik "Surum bilgisi aliniyor..."
+    $bilgi = SurumAl
+    Write-Host "[+] Surum: $($bilgi.Surum)" -ForegroundColor Green
+    Write-Host "[+] Isletim sistemi: Windows" -ForegroundColor Green
 
-    $kurulum = KurulumDosyasıSeç -SürümBilgisi $sürümBilgisi
-    $dosyaAdı = [System.IO.Path]::GetFileName(([System.Uri]$kurulum.Adres).AbsolutePath)
-    if (-not $dosyaAdı) { $dosyaAdı = "AnkaWeb-$($sürümBilgisi.Sürüm).$($kurulum.Tür)" }
+    $kurulum = KurulumSec -bilgi $bilgi
+    $uri = [Uri]$kurulum.Adres
+    $dosyaAdi = [IO.Path]::GetFileName($uri.AbsolutePath)
+    if (-not $dosyaAdi) {
+        $dosyaAdi = "AnkaWeb-$($bilgi.Surum).$($kurulum.Tur)"
+    }
+    $hedef = Join-Path ([IO.Path]::GetTempPath()) $dosyaAdi
 
-    $hedef = Join-Path ([System.IO.Path]::GetTempPath()) $dosyaAdı
+    Baslik "Indiriliyor: $dosyaAdi"
+    Indir -adres $kurulum.Adres -hedef $hedef
 
-    BaşlıkGöster "İndiriliyor: $dosyaAdı"
-    İlerlemeyleİndir -Adres $kurulum.Adres -Hedef $hedef
+    $boyut = [Math]::Round((Get-Item $hedef).Length / 1MB, 2)
+    Write-Host "[+] Indirme tamamlandi: $boyut MB" `
+        -ForegroundColor Green
 
-    $boyutMB = [Math]::Round((Get-Item $hedef).Length / 1MB, 2)
-    Write-Host "[+] İndirme tamamlandı: $boyutMB MB" -ForegroundColor Green
+    Baslik "Kuruluyor..."
+    $cikis = Kur -yol $hedef -tur $kurulum.Tur
 
-    BaşlıkGöster "Kuruluyor..."
-    $çıkışKodu = PaketiKur -Yol $hedef -Tür $kurulum.Tür
-
-    if ($çıkışKodu -eq 0 -or $çıkışKodu -eq 3010) {
-        Write-Host "[+] Kurulum başarıyla tamamlandı." -ForegroundColor Green
+    if ($cikis -eq 0 -or $cikis -eq 3010) {
+        Write-Host "[+] Kurulum basarili." -ForegroundColor Green
     } else {
-        Write-Host "[!] Kurulum sıfır olmayan kodla bitti: $çıkışKodu" -ForegroundColor Yellow
+        Write-Host "[!] Kurulum kodu: $cikis" -ForegroundColor Yellow
     }
 } catch {
-    Write-Host "[-] Hata: $($_.Exception.Message)" -ForegroundColor Red
+    $msg = $_.Exception.Message
+    Write-Host "[-] Hata: $msg" -ForegroundColor Red
+    if ($_.InvocationInfo) {
+        $ln = $_.InvocationInfo.ScriptLineNumber
+        Write-Host "    Satir: $ln" -ForegroundColor Red
+    }
 } finally {
     if ($hedef -and (Test-Path $hedef)) {
-        try { Remove-Item $hedef -Force -ErrorAction SilentlyContinue } catch { }
+        try {
+            Remove-Item $hedef -Force -ErrorAction SilentlyContinue
+        } catch { }
     }
     Write-Host ""
-    Write-Host "[i] İşlem bitti. Kapatmak için Enter'a basın..." -ForegroundColor Cyan
-    try { Read-Host | Out-Null } catch { }
+    Write-Host "[i] Bitti. Enter'a basin..." -ForegroundColor Cyan
+    try { Read-Host | Out-Null }
+    catch {
+        try { [Console]::ReadKey($true) | Out-Null } catch { }
+    }
 }

@@ -443,7 +443,6 @@ let searchDebounceTimer=0;
 let dropdownIndex=-1;
 let aiModeActive=false;
 let ctxActions=[];
-let fullscreenShortcutActive=false;
 let spotlightEl=null;
 let spotlightRaf=0;
 let spotlightX=0;
@@ -516,7 +515,6 @@ if(ipcRenderer&&typeof ipcRenderer.on==='function'){ipcRenderer.on('close-moved-
 if(ipcRenderer&&typeof ipcRenderer.on==='function'){ipcRenderer.on('restore-session-tabs',(event,snapshot)=>{if(typeof window.ankaRestoreSessionSnapshot==='function'&&!window.ankaRestoreSessionSnapshot(snapshot)&&typeof createNewTab==='function')createNewTab(getHomeUrl(),{silent:true})})}
 if(ipcRenderer&&typeof ipcRenderer.on==='function'){ipcRenderer.on('settings-error',(event,message)=>{if(window.showToast)window.showToast(String(message),'error');else console.error(String(message))})}
 if(ipcRenderer&&typeof ipcRenderer.on==='function'){ipcRenderer.on('download-completed',(event,result)=>{if(!result||result.state!=='completed'||typeof window.showToast!=='function')return;const fileName=String(result.fileName||result.savePath||'').split(/[\\/]/).pop();const message=result.risky?'Dikkat: çalıştırılabilir/komut dosyası indirildi. Kaynağı doğrulayın; Anka Web antivirüs taraması yapmaz.':'İndirme tamamlandı'+(fileName?': '+fileName:'');window.showToast(message,result.risky?'info':'success')})}
-if(ipcRenderer&&typeof ipcRenderer.invoke==='function'){ipcRenderer.invoke('is-window-fullscreen').then((active)=>{fullscreenShortcutActive=active}).catch(()=>{});ipcRenderer.on('window-fullscreen-change',(event,active)=>{fullscreenShortcutActive=!!active})}
 
 const DOM={body:document.body,themeIcon:null,btnTheme:null,aiModeBtn:null,toastStack:null,tabDropdownMenu:null,tabDropdownBtn:null,tabSearchInput:null,tabListDropdown:null,tabBar:null,ctxMenu:null,urlInput:null};
 
@@ -966,13 +964,8 @@ function toggleHelp(){if(typeof window.__toggleHelp==='function')window.__toggle
 function toggleSettings(){if(typeof window.__toggleSettings==='function')window.__toggleSettings()}
 
 function focusUrlBar(){if(!DOM.urlInput)return;DOM.urlInput.focus();DOM.urlInput.select()}
-function isTypingTarget(node){return!!node&&(node.tagName==='INPUT'||node.tagName==='TEXTAREA'||node.isContentEditable)}
 
-function handleModShortcut(key,event){const shift=event.shiftKey;if(event.repeat&&(key==='t'||key==='w'||key==='n'))return true;switch(key){case't':return shift?api.reopenClosedTab():api.createNewTab(getHomeUrl());case'n':return shift?api.createIncognitoTab():false;case'w':{const id=getActiveId();return id?api.closeTab(id):false}case'l':focusUrlBar();return true;case'r':return api.reloadTab();case'f':{const view=activeView();return view?api.openFindBar(view):false}case'u':{const view=activeView();return view?api.toggleSideViewSource(view):false}case'm':{const id=getActiveId();return shift&&id?api.toggleMute(id):false}case'a':if(!shift)return false;toggleAiMode();return true;case'd':if(!shift)return false;toggleTheme();return true;case'tab':return api.cycleTab(shift?-1:1);case'[':return api.goBack();case']':return api.goForward();default:if(/^[1-8]$/.test(key))return api.switchTabByIndex(parseInt(key,10)-1);if(key==='9')return api.switchTabByIndex(-1);return false}}
-
-function handleAltShortcut(event){if(event.code==='ArrowLeft'&&!isTypingTarget(event.target))return api.goBack();if(event.code==='ArrowRight'&&!isTypingTarget(event.target))return api.goForward();if(event.code==='Home'){window.ankaHome(event);return true}if(ENV.isElectron)return false;if(event.code==='KeyT')return event.shiftKey?api.reopenClosedTab():api.createNewTab(getHomeUrl());if(event.code==='KeyW'){const id=getActiveId();return id?api.closeTab(id):false}return false}
-
-window.addEventListener('keydown',(event)=>{if(window.__ankaRequireLogin&&!window.__ankaAuthenticated)return;if(event.isComposing||!event.key)return;const mod=event.ctrlKey||event.metaKey;if(mod&&!event.altKey){if(handleModShortcut(event.key.toLowerCase(),event))event.preventDefault();return}if(event.altKey&&!mod){if(handleAltShortcut(event))event.preventDefault();return}if(event.key==='F5'){if(api.reloadTab())event.preventDefault()}else if(event.key==='F6'){event.preventDefault();focusUrlBar()}else if(event.key==='F11'){event.preventDefault();fullscreenShortcutActive=!fullscreenShortcutActive;safeIpcSend('set-fullscreen',fullscreenShortcutActive)}else if(event.key==='Escape'){closeTabDropdown();hideContextMenu()}});
+window.addEventListener('keydown',(event)=>{if(window.__ankaRequireLogin&&!window.__ankaAuthenticated)return;if(event.key==='F6'){event.preventDefault();focusUrlBar()}else if(event.key==='Escape'){closeTabDropdown();hideContextMenu()}});
 
 window.addEventListener('pointerdown',(event)=>{if(DOM.ctxMenu&&!DOM.ctxMenu.hidden&&!DOM.ctxMenu.contains(event.target))hideContextMenu();const menu=DOM.tabDropdownMenu;if(menu&&menu.classList.contains('open')&&!menu.contains(event.target)&&!DOM.tabDropdownBtn.contains(event.target))closeTabDropdown();if(typeof window.__ankaCloseTransientMenus==='function')window.__ankaCloseTransientMenus(event.target)},true);
 
