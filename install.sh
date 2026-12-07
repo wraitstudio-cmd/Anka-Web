@@ -75,9 +75,6 @@ SUDO=""
 if [ "$EUID" -ne 0 ]; then
     if command -v sudo >/dev/null 2>&1; then
         SUDO="sudo"
-    else
-        echo "Hata: root yetkisi yok veya sudo komutu bulunamadi." >&2
-        exit 1
     fi
 fi
 
@@ -93,20 +90,29 @@ curl -fL --progress-bar -A "$USER_AGENT" -o "$TMPFILE" "$PKG_URL"
 echo ""
 echo "[+] Indirme tamamlandi."
 echo ""
+echo "Gerekli kutuphaneler kontrol ediliyor..."
+
+if command -v apt-get >/dev/null 2>&1; then
+    $SUDO apt-get update -y >/dev/null 2>&1 || true
+    $SUDO apt-get install -y libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 xdg-utils libatspi2.0-0 libsecret-1-0 libasound2 || true
+elif command -v dnf >/dev/null 2>&1; then
+    $SUDO dnf install -y gtk3 libnotify nss libXScrnSaver libXtst xdg-utils atspi libsecret alsa-lib || true
+elif command -v yum >/dev/null 2>&1; then
+    $SUDO yum install -y gtk3 libnotify nss libXScrnSaver libXtst xdg-utils atspi libsecret alsa-lib || true
+elif command -v zypper >/dev/null 2>&1; then
+    $SUDO zypper --non-interactive install gtk3 libnotify4 mozilla-nss libXScrnSaver1 libXtst6 xdg-utils at-spi2-core libsecret-1-0 libasound2 || true
+fi
+
+echo ""
 echo "Kuruluyor..."
 
 case "$PKG_TYPE" in
     deb)
-        if ! $SUDO dpkg -i "$TMPFILE"; then
-            echo "[i] Bagimliliklar duzeltiliyor..."
-            if command -v apt-get >/dev/null 2>&1; then
-                $SUDO apt-get install -f -y
-            elif command -v apt >/dev/null 2>&1; then
-                $SUDO apt install -f -y
-            else
-                echo "Hata: Bagimliliklar duzeltilemedi." >&2
-                exit 1
-            fi
+        $SUDO dpkg -i "$TMPFILE" || true
+        if command -v apt-get >/dev/null 2>&1; then
+            $SUDO apt-get install -f -y
+        elif command -v apt >/dev/null 2>&1; then
+            $SUDO apt install -f -y
         fi
         ;;
     rpm)
